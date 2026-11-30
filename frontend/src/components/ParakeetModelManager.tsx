@@ -6,7 +6,10 @@ import { toast } from 'sonner';
 import {
   ModelStatus,
   ParakeetAPI,
+  ParakeetDeviceStatus,
+  ParakeetDevicePreference,
   ParakeetDownloadProgressEvent,
+  ParakeetEncoderDevice,
   ParakeetModelInfo,
   formatFileSize,
   getModelDisplayInfo,
@@ -448,6 +451,8 @@ export function ParakeetModelManager({
         </div>
       )}
 
+      <ParakeetDeviceSelector />
+
       {/* Helper text */}
       {selectedModel && (
         <motion.div
@@ -457,6 +462,112 @@ export function ParakeetModelManager({
         >
           Using {getModelDisplayName(selectedModel)} for transcription
         </motion.div>
+      )}
+    </div>
+  );
+}
+
+const DEVICE_OPTIONS: { value: ParakeetDevicePreference; label: string; hint: string }[] = [
+  { value: 'auto', label: 'Auto', hint: 'Intel NPU when available, otherwise CPU' },
+  { value: 'npu', label: 'NPU', hint: 'Prefer the Intel NPU (falls back to GPU, then CPU)' },
+  { value: 'cpu', label: 'CPU', hint: 'Always run on the CPU' }
+];
+
+const DEVICE_NAMES: Record<ParakeetEncoderDevice, string> = {
+  npu: 'Intel NPU',
+  gpu: 'Intel GPU',
+  cpu: 'CPU'
+};
+
+// Parakeet device setting; only shown in builds that can use the Intel NPU/GPU
+function ParakeetDeviceSelector() {
+  const [status, setStatus] = useState<ParakeetDeviceStatus | null>(null);
+  const [applying, setApplying] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await ParakeetAPI.getDeviceStatus());
+    } catch (err) {
+      console.error('Failed to get Parakeet device status:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const unlisten = listen('parakeet-model-loading-completed', () => refresh());
+    return () => {
+      unlisten.then(fn => fn());
+    };
+  }, [refresh]);
+
+  if (!status?.accelerator_supported) return null;
+
+  const choose = async (preference: ParakeetDevicePreference) => {
+    if (preference === status.preference || applying) return;
+    setApplying(true);
+    try {
+      const next = await ParakeetAPI.setDevicePreference(preference);
+      setStatus(next);
+      if (next.active_device) {
+        toast.success(`Transcription now running on ${DEVICE_NAMES[next.active_device]}`, { duration: 3000 });
+      }
+    } catch (err) {
+      toast.error('Failed to change transcription device', {
+        description: err instanceof Error ? err.message : String(err),
+        duration: 5000
+      });
+      refresh();
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const wantsAccelerator = status.preference !== 'cpu';
+  const fellBack = wantsAccelerator && status.active_device === 'cpu' && status.fallback_reason;
+
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white p-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h4 className="text-sm font-semibold text-gray-900">Parakeet device</h4>
+          <p className="text-xs text-gray-500">
+            {DEVICE_OPTIONS.find(option => option.value === status.preference)?.hint}
+          </p>
+        </div>
+        <div className="flex rounded-md border border-gray-200 overflow-hidden">
+          {DEVICE_OPTIONS.map(option => (
+            <button
+              key={option.value}
+              onClick={() => choose(option.value)}
+              disabled={applying}
+              title={option.hint}
+              className={`px-3 py-1.5 text-sm font-medium transition-colors ${
+                status.preference === option.value
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-white text-gray-700 hover:bg-gray-50'
+              } ${applying ? 'opacity-60 cursor-wait' : ''}`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="text-xs mt-2 text-gray-600">
+        {applying
+          ? 'Applying… the first switch to the NPU compiles the model and can take a minute or two.'
+          : status.active_device
+            ? <>Running on <span className="font-medium">{DEVICE_NAMES[status.active_device]}</span></>
+            : 'Takes effect when a model is loaded'}
+      </p>
+      {wantsAccelerator && status.active_device === 'cpu' && !status.fallback_reason && !applying && (
+        <p className="text-xs mt-1 text-gray-500">
+          Select the Intel NPU model above to run transcription on the NPU.
+        </p>
+      )}
+      {fellBack && !applying && (
+        <p className="text-xs mt-1 text-orange-700" title={status.fallback_reason ?? undefined}>
+          NPU/GPU unavailable, using CPU. {status.fallback_reason}
+        </p>
       )}
     </div>
   );

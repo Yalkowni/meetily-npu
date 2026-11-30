@@ -22,6 +22,17 @@ export type ModelStatus =
   | { Corrupted: { file_size: number; expected_min_size: number } };
 
 export type CancelDownloadOutcome = 'cancelled' | 'pending';
+
+// Where the Parakeet encoder runs (Intel NPU/GPU need a Windows build with the `openvino` feature)
+export type ParakeetDevicePreference = 'auto' | 'npu' | 'cpu';
+export type ParakeetEncoderDevice = 'cpu' | 'npu' | 'gpu';
+
+export interface ParakeetDeviceStatus {
+  accelerator_supported: boolean;
+  preference: ParakeetDevicePreference;
+  active_device: ParakeetEncoderDevice | null;
+  fallback_reason: string | null;
+}
 export type ParakeetDownloadEventStatus = 'downloading' | 'completed' | 'cancelled';
 
 export interface ParakeetDownloadProgressEvent {
@@ -70,6 +81,12 @@ export const MODEL_DISPLAY_CONFIG: Record<string, ModelDisplayInfo> = {
     icon: '🎯',
     tagline: '20x real-time • Higher accuracy',
     tier: 'precise'
+  },
+  'parakeet-tdt-0.6b-v3-npu': {
+    friendlyName: 'Intel NPU',
+    icon: '🧠',
+    tagline: 'Runs on the Intel AI Boost NPU • frees up your CPU',
+    tier: 'fastest'
   }
 };
 
@@ -90,6 +107,13 @@ export const PARAKEET_MODEL_CONFIGS: Record<string, Partial<ParakeetModelInfo>> 
     accuracy: 'High',
     speed: 'Very Fast',
     quantization: 'Int8'
+  },
+  'parakeet-tdt-0.6b-v3-npu': {
+    description: 'Runs on the Intel NPU (Windows builds with OpenVINO), CPU fallback elsewhere',
+    size_mb: 2496, // FP32 encoder (41.8MB + 2.44GB weights) + int8 decoder 18.2MB + extras
+    accuracy: 'High',
+    speed: 'Ultra Fast',
+    quantization: 'FP32'
   },
   'parakeet-tdt-0.6b-v3-fp32': {
     description: '20x real-time on M4 Max, higher precision',
@@ -216,5 +240,13 @@ export class ParakeetAPI {
 
   static async openModelsFolder(): Promise<void> {
     await invoke('open_parakeet_models_folder');
+  }
+
+  static async getDeviceStatus(): Promise<ParakeetDeviceStatus> {
+    return await invoke('parakeet_get_device_status');
+  }
+
+  static async setDevicePreference(preference: ParakeetDevicePreference): Promise<ParakeetDeviceStatus> {
+    return await invoke('parakeet_set_device_preference', { preference });
   }
 }
