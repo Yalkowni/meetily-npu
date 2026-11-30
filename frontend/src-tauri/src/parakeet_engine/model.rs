@@ -6,9 +6,15 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::TensorRef;
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 
 use std::fs;
 use std::path::Path;
+
+#[cfg(all(windows, feature = "openvino"))]
+use super::openvino::{self as ov, AccelDevice};
+#[cfg(all(windows, feature = "openvino"))]
+use std::path::PathBuf;
 
 pub type DecoderState = (Array3<f32>, Array3<f32>);
 
@@ -20,6 +26,42 @@ const TDT_DURATIONS: [usize; 5] = [0, 1, 2, 3, 4];
 static DECODE_SPACE_RE: Lazy<Result<Regex, regex::Error>> =
     Lazy::new(|| Regex::new(r"\A\s|\s\B|(\s)\b"));
 
+/// Where the user wants the Parakeet encoder to run. `Auto` and `Npu` both try the NPU,
+/// then the integrated GPU, then CPU; `Auto` stays quiet when the loaded model has no
+/// encoder the accelerators can use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DevicePreference {
+    #[default]
+    Auto,
+    Npu,
+    Cpu,
+}
+
+/// Where the encoder is actually running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EncoderDevice {
+    Cpu,
+    Npu,
+    Gpu,
+}
+
+#[cfg(all(windows, feature = "openvino"))]
+impl From<AccelDevice> for EncoderDevice {
+    fn from(device: AccelDevice) -> Self {
+        match device {
+            AccelDevice::Npu => EncoderDevice::Npu,
+            AccelDevice::Gpu => EncoderDevice::Gpu,
+        }
+    }
+}
+
+/// Compiled NPU/GPU encoders live inside the model directory so deleting the model
+/// removes them too.
+#[cfg(all(windows, feature = "openvino"))]
+const OPENVINO_CACHE_DIR: &str = "openvino-cache";
+
 #[derive(Debug, Clone)]
 pub struct TimestampedResult {
     pub text: String,
@@ -29,7 +71,7 @@ pub struct TimestampedResult {
 
 #[derive(thiserror::Error, Debug)]
 pub enum ParakeetError {
-    #[error("ORT error")]
+    #[error("ORT error: {0}")]
     Ort(#[from] ort::Error),
     #[error("I/O error")]
     Io(#[from] std::io::Error),
@@ -47,6 +89,17 @@ pub enum ParakeetError {
 
 pub struct ParakeetModel {
     encoder: Session,
+    encoder_device: EncoderDevice,
+    /// CPU encoder for segments longer than the accelerator's static window; created on
+    /// first use when `encoder` runs on an accelerator.
+    #[cfg(all(windows, feature = "openvino"))]
+    long_input_encoder: Option<Session>,
+    /// Why the encoder is on CPU although an accelerator was requested.
+    fallback_reason: Option<String>,
+    #[cfg(all(windows, feature = "openvino"))]
+    model_dir: PathBuf,
+    #[cfg(all(windows, feature = "openvino"))]
+    quantized: bool,
     decoder_joint: Session,
     preprocessor: Session,
     vocab: Vec<String>,
@@ -61,10 +114,21 @@ impl Drop for ParakeetModel {
 }
 
 impl ParakeetModel {
-    pub fn new<P: AsRef<Path>>(model_dir: P, quantized: bool) -> Result<Self, ParakeetError> {
-        let encoder = Self::init_session(&model_dir, "encoder-model", None, quantized)?;
-        let decoder_joint = Self::init_session(&model_dir, "decoder_joint-model", None, quantized)?;
-        let preprocessor = Self::init_session(&model_dir, "nemo128", None, false)?;
+    pub fn new<P: AsRef<Path>>(
+        model_dir: P,
+        quantized: bool,
+        preference: DevicePreference,
+    ) -> Result<Self, ParakeetError> {
+        let (encoder, encoder_device, fallback_reason) =
+            Self::init_encoder(model_dir.as_ref(), quantized, preference)?;
+        // The decoder and preprocessor always stay on CPU: the decoder runs one small call
+        // per encoder frame, where accelerator dispatch overhead would dominate.
+        // The decoder's int8 file is used whenever present, even for FP16/FP32 encoders.
+        // With the encoder offloaded, they become the only CPU work, so they get sessions
+        // tuned for small sequential calls instead of spinning thread pools.
+        let light = encoder_device != EncoderDevice::Cpu;
+        let decoder_joint = Self::init_session(&model_dir, "decoder_joint-model", None, true, light)?;
+        let preprocessor = Self::init_session(&model_dir, "nemo128", None, false, light)?;
 
         let (vocab, blank_idx) = Self::load_vocab(&model_dir)?;
         let vocab_size = vocab.len();
@@ -77,6 +141,14 @@ impl ParakeetModel {
 
         Ok(Self {
             encoder,
+            encoder_device,
+            #[cfg(all(windows, feature = "openvino"))]
+            long_input_encoder: None,
+            fallback_reason,
+            #[cfg(all(windows, feature = "openvino"))]
+            model_dir: model_dir.as_ref().to_path_buf(),
+            #[cfg(all(windows, feature = "openvino"))]
+            quantized,
             decoder_joint,
             preprocessor,
             vocab,
@@ -85,11 +157,100 @@ impl ParakeetModel {
         })
     }
 
+    pub fn encoder_device(&self) -> EncoderDevice {
+        self.encoder_device
+    }
+
+    pub fn fallback_reason(&self) -> Option<&str> {
+        self.fallback_reason.as_deref()
+    }
+
+    /// Pick the encoder device: NPU, then GPU, then CPU. Never fails because of an
+    /// accelerator; only a CPU session failure is an error.
+    #[cfg_attr(not(all(windows, feature = "openvino")), allow(unused_variables))]
+    fn init_encoder(
+        model_dir: &Path,
+        quantized: bool,
+        preference: DevicePreference,
+    ) -> Result<(Session, EncoderDevice, Option<String>), ParakeetError> {
+        #[cfg(all(windows, feature = "openvino"))]
+        if preference != DevicePreference::Cpu {
+            crate::ensure_onnx_runtime_available()
+                .map_err(|error| ParakeetError::RuntimeUnavailable(error.to_string()))?;
+            match ov::find_encoder(model_dir) {
+                None if preference == DevicePreference::Auto => {}
+                None => {
+                    let reason = "this model has no FP16/FP32 encoder for the NPU; \
+                                  download the Intel NPU model"
+                        .to_string();
+                    log::warn!("Parakeet encoder falling back to CPU: {}", reason);
+                    let session = Self::init_cpu_encoder(model_dir, quantized)?;
+                    return Ok((session, EncoderDevice::Cpu, Some(reason)));
+                }
+                Some(encoder_path) => {
+                    let cache_dir = model_dir.join(OPENVINO_CACHE_DIR);
+                    let mut failures = Vec::new();
+                    for device in [AccelDevice::Npu, AccelDevice::Gpu] {
+                        match ov::create_encoder_session(device, &encoder_path, &cache_dir) {
+                            Ok(session) => {
+                                log::info!("Parakeet encoder running on {:?}", device);
+                                return Ok((session, device.into(), None));
+                            }
+                            Err(error) => {
+                                log::warn!("Parakeet encoder unavailable on {:?}: {}", device, error);
+                                failures.push(format!("{:?}: {}", device, error));
+                            }
+                        }
+                    }
+                    let reason = failures.join("; ");
+                    log::warn!("Parakeet encoder falling back to CPU after: {}", reason);
+                    let session = Self::init_cpu_encoder(model_dir, quantized)?;
+                    return Ok((session, EncoderDevice::Cpu, Some(reason)));
+                }
+            }
+        }
+
+        let session = Self::init_cpu_encoder(model_dir, quantized)?;
+        log::info!("Parakeet encoder running on CPU");
+        Ok((session, EncoderDevice::Cpu, None))
+    }
+
+    /// CPU encoder: int8 when requested and present, else FP32, else the FP16 file an
+    /// NPU-only model ships with.
+    fn init_cpu_encoder(model_dir: &Path, quantized: bool) -> Result<Session, ParakeetError> {
+        let has_fp32 = model_dir.join("encoder-model.onnx").exists();
+        let has_int8 = model_dir.join("encoder-model.int8.onnx").exists();
+        if !has_fp32 && !(quantized && has_int8) && model_dir.join("encoder-model.fp16.onnx").exists() {
+            return Self::init_session(model_dir, "encoder-model.fp16", None, false, false);
+        }
+        Self::init_session(model_dir, "encoder-model", None, quantized, false)
+    }
+
+    /// Switch the encoder to CPU after the accelerator failed at run time.
+    #[cfg(all(windows, feature = "openvino"))]
+    fn fall_back_to_cpu(&mut self, reason: String) -> Result<(), ParakeetError> {
+        log::error!(
+            "Parakeet encoder on {:?} failed, switching to CPU: {}",
+            self.encoder_device,
+            reason
+        );
+        self.encoder = match self.long_input_encoder.take() {
+            Some(session) => session,
+            None => Self::init_cpu_encoder(&self.model_dir, self.quantized)?,
+        };
+        self.encoder_device = EncoderDevice::Cpu;
+        self.fallback_reason = Some(reason);
+        Ok(())
+    }
+
+    /// `light`: tune for many tiny sequential calls (one thread, sequential executor, no
+    /// spin-waiting), where thread-pool coordination costs more than the work itself.
     fn init_session<P: AsRef<Path>>(
         model_dir: P,
         model_name: &str,
         intra_threads: Option<usize>,
         try_quantized: bool,
+        light: bool,
     ) -> Result<Session, ParakeetError> {
         crate::ensure_onnx_runtime_available()
             .map_err(|error| ParakeetError::RuntimeUnavailable(error.to_string()))?;
@@ -120,9 +281,15 @@ impl ParakeetModel {
         let mut builder = Session::builder()?
             .with_optimization_level(GraphOptimizationLevel::Level3)?
             .with_execution_providers(providers)?
-            .with_parallel_execution(true)?;
+            .with_parallel_execution(!light)?;
 
-        if let Some(threads) = intra_threads {
+        if light {
+            builder = builder
+                .with_intra_threads(1)?
+                .with_inter_threads(1)?
+                .with_config_entry("session.intra_op.allow_spinning", "0")?
+                .with_config_entry("session.inter_op.allow_spinning", "0")?;
+        } else if let Some(threads) = intra_threads {
             builder = builder
                 .with_intra_threads(threads)?
                 .with_inter_threads(threads)?;
@@ -208,11 +375,38 @@ impl ParakeetModel {
         audio_signal: &ArrayViewD<f32>,
         length: &ArrayViewD<i64>,
     ) -> Result<(ArrayD<f32>, ArrayD<i64>), ParakeetError> {
+        #[cfg(all(windows, feature = "openvino"))]
+        if self.encoder_device != EncoderDevice::Cpu {
+            if audio_signal.shape().get(2).copied().unwrap_or(0) <= ov::WINDOW_FRAMES {
+                match self.encode_padded(audio_signal, length) {
+                    Ok(result) => return Ok(result),
+                    Err(error) => self.fall_back_to_cpu(error.to_string())?,
+                }
+            } else {
+                log::debug!(
+                    "Parakeet segment of {} frames exceeds the {} window; encoding on CPU",
+                    audio_signal.shape()[2],
+                    ov::WINDOW_FRAMES
+                );
+            }
+        }
+
         let inputs = inputs![
             "audio_signal" => TensorRef::from_array_view(audio_signal.view())?,
             "length" => TensorRef::from_array_view(length.view())?,
         ];
-        let outputs = self.encoder.run(inputs)?;
+        #[cfg(all(windows, feature = "openvino"))]
+        let encoder = if self.encoder_device == EncoderDevice::Cpu {
+            &mut self.encoder
+        } else {
+            if self.long_input_encoder.is_none() {
+                self.long_input_encoder = Some(Self::init_cpu_encoder(&self.model_dir, self.quantized)?);
+            }
+            self.long_input_encoder.as_mut().expect("CPU encoder was just created")
+        };
+        #[cfg(not(all(windows, feature = "openvino")))]
+        let encoder = &mut self.encoder;
+        let outputs = encoder.run(inputs)?;
 
         let encoder_output = outputs
             .get("outputs")
@@ -226,6 +420,49 @@ impl ParakeetModel {
         let encoder_output = encoder_output.permuted_axes(IxDyn(&[0, 2, 1]));
 
         Ok((encoder_output.to_owned(), encoded_lengths.to_owned()))
+    }
+
+    /// Run the static-shape accelerator encoder on one window: the features are zero-padded
+    /// to `WINDOW_FRAMES` and the true `length` is passed so the encoder masks the padding.
+    /// The output is cut back to the true encoded length, giving the CPU path's layout.
+    #[cfg(all(windows, feature = "openvino"))]
+    fn encode_padded(
+        &mut self,
+        audio_signal: &ArrayViewD<f32>,
+        length: &ArrayViewD<i64>,
+    ) -> Result<(ArrayD<f32>, ArrayD<i64>), ParakeetError> {
+        let features = audio_signal.view().into_dimensionality::<ndarray::Ix3>()?;
+        let frames = features.shape()[2];
+        let mut window = Array3::<f32>::zeros((1, features.shape()[1], ov::WINDOW_FRAMES));
+        window
+            .slice_mut(ndarray::s![.., .., ..frames])
+            .assign(&features);
+
+        let outputs = self.encoder.run(inputs![
+            "audio_signal" => TensorRef::from_array_view(window.view())?,
+            "length" => TensorRef::from_array_view(length.view())?,
+        ])?;
+        let encoder_output = outputs
+            .get("outputs")
+            .ok_or_else(|| ParakeetError::OutputNotFound("outputs".to_string()))?
+            .try_extract_array::<f32>()?;
+        let encoded_lengths = outputs
+            .get("encoded_lengths")
+            .ok_or_else(|| ParakeetError::OutputNotFound("encoded_lengths".to_string()))?
+            .try_extract_array::<i64>()?;
+        let valid = encoded_lengths
+            .iter()
+            .next()
+            .copied()
+            .unwrap_or(0)
+            .clamp(0, encoder_output.shape()[2] as i64) as usize;
+
+        let encoder_output = encoder_output
+            .slice(ndarray::s![.., .., ..valid])
+            .into_dyn()
+            .permuted_axes(IxDyn(&[0, 2, 1]))
+            .to_owned();
+        Ok((encoder_output, encoded_lengths.to_owned()))
     }
 
     pub fn create_decoder_state(&self) -> Result<DecoderState, ParakeetError> {
@@ -484,5 +721,125 @@ impl ParakeetModel {
         })?;
 
         Ok(timestamped_result)
+    }
+}
+
+/// Manual NPU/CPU benchmark over the real model code (not run by default):
+///
+/// ```text
+/// $env:PARAKEET_MODEL_DIR="...\parakeet-tdt-0.6b-v3-npu"; $env:PARAKEET_AUDIO="clip.wav"
+/// $env:PARAKEET_DEVICE="npu"   # or "cpu" / "auto"
+/// cargo test --release --features openvino parakeet_device_benchmark -- --ignored --nocapture
+/// ```
+///
+/// Audio is split with the import path's VAD settings, then each segment is transcribed
+/// like the app does. `PARAKEET_ORT_DLL` overrides the runtime (e.g. a copy with the NPU
+/// plugin removed, to exercise the fallback).
+#[cfg(all(test, windows, feature = "openvino"))]
+mod device_benchmark {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn GetProcessTimes(
+            process: isize,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+    }
+
+    fn process_cpu_time() -> Duration {
+        let (mut c, mut e, mut k, mut u) = Default::default();
+        unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) };
+        let ticks = |t: &FileTime| ((t.high as u64) << 32) | t.low as u64;
+        Duration::from_nanos((ticks(&k) + ticks(&u)) * 100)
+    }
+
+    #[test]
+    #[ignore = "needs a downloaded model, an audio file and the staged ONNX Runtime"]
+    fn parakeet_device_benchmark() {
+        let model_dir = std::env::var("PARAKEET_MODEL_DIR").expect("set PARAKEET_MODEL_DIR");
+        let audio = std::env::var("PARAKEET_AUDIO").expect("set PARAKEET_AUDIO");
+        let preference = match std::env::var("PARAKEET_DEVICE").as_deref() {
+            Ok("cpu") => DevicePreference::Cpu,
+            Ok("npu") => DevicePreference::Npu,
+            _ => DevicePreference::Auto,
+        };
+        let runtime = std::env::var("PARAKEET_ORT_DLL").unwrap_or_else(|_| {
+            concat!(env!("CARGO_MANIFEST_DIR"), "\\binaries\\onnxruntime\\onnxruntime.dll").to_string()
+        });
+        ort::init_from(runtime).with_telemetry(false).commit().expect("load ONNX Runtime");
+
+        let samples = crate::audio::decoder::decode_audio_file(Path::new(&audio))
+            .expect("decode audio")
+            .to_whisper_format();
+        let duration = samples.len() as f64 / 16_000.0;
+        // "live" mirrors the recording pipeline's VAD; "import" mirrors file import and
+        // retranscription (longer redemption, then 25 s splits at the quietest point).
+        let import_mode = std::env::var("PARAKEET_MODE").as_deref() == Ok("import");
+        let vad_ms = if import_mode { 2000 } else { 500 };
+        let mut segments = crate::audio::vad::get_speech_chunks(&samples, vad_ms).expect("VAD");
+        if import_mode {
+            segments = segments
+                .iter()
+                .flat_map(|s| crate::audio::common::split_segment_at_silence(s, 25 * 16_000))
+                .collect();
+        }
+        let over_window = segments
+            .iter()
+            .filter(|s| s.samples.len() / 160 + 1 > ov::WINDOW_FRAMES)
+            .count();
+
+        let started = Instant::now();
+        let quantized = model_dir.contains("int8");
+        let mut model = ParakeetModel::new(&model_dir, quantized, preference).expect("load model");
+        let load = started.elapsed();
+
+        let cpu_before = process_cpu_time();
+        let started = Instant::now();
+        let verbose = std::env::var_os("PARAKEET_BENCH_VERBOSE").is_some();
+        let mut text = Vec::new();
+        for segment in &segments {
+            let (seg_cpu, seg_started) = (process_cpu_time(), Instant::now());
+            let result = model.transcribe_samples(segment.samples.clone()).expect("transcribe");
+            if verbose {
+                println!(
+                    "SEGMENT {:6.2}s wall={:7.1}ms cpu={:8.1}ms words={:3} device={:?}",
+                    segment.samples.len() as f64 / 16_000.0,
+                    seg_started.elapsed().as_secs_f64() * 1000.0,
+                    (process_cpu_time() - seg_cpu).as_secs_f64() * 1000.0,
+                    result.text.split_whitespace().count(),
+                    model.encoder_device()
+                );
+            }
+            text.push(result.text);
+        }
+        let wall = started.elapsed();
+        let cpu = process_cpu_time() - cpu_before;
+
+        println!("RESULT device={:?} fallback={:?}", model.encoder_device(), model.fallback_reason());
+        println!(
+            "RESULT audio={:.1}s segments={} over_window={} load={:.2}s transcribe={:.2}s \
+             speed={:.1}x cpu_time={:.2}s cpu_per_audio_min={:.2}s",
+            duration,
+            segments.len(),
+            over_window,
+            load.as_secs_f64(),
+            wall.as_secs_f64(),
+            duration / wall.as_secs_f64(),
+            cpu.as_secs_f64(),
+            cpu.as_secs_f64() * 60.0 / duration
+        );
+        println!("TEXT {}", text.join(" "));
     }
 }

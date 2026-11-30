@@ -16,11 +16,14 @@
 //! - `parakeet_engine`: Main engine implementation
 //! - `model`: ONNX model wrapper and inference logic
 //! - `commands`: Tauri command interface for frontend integration
+//! - `openvino`: Intel NPU/GPU encoder via the OpenVINO execution provider (Windows, `openvino` feature)
 
 pub mod parakeet_engine;
 pub mod model;
 pub mod commands;
+#[cfg(all(windows, feature = "openvino"))]
+pub mod openvino;
 
 pub use parakeet_engine::{ParakeetEngine, ParakeetEngineError, QuantizationType, ModelInfo, ModelStatus, DownloadProgress};
-pub use model::{ParakeetModel, ParakeetError, TimestampedResult};
+pub use model::{DevicePreference, EncoderDevice, ParakeetModel, ParakeetError, TimestampedResult};
 pub use commands::*;

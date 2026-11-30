@@ -1,4 +1,4 @@
-use crate::parakeet_engine::model::ParakeetModel;
+use crate::parakeet_engine::model::{DevicePreference, EncoderDevice, ParakeetModel};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -117,26 +117,54 @@ const PARAKEET_V2_ARTIFACTS: &[ArtifactSpec] = &[
     ArtifactSpec { filename: "vocab.txt", exact_bytes: 9_384 },
 ];
 
+/// Intel NPU variant of v3: the NPU needs the FP32 encoder (the int8 encoder's dynamic
+/// quantization ops do not compile for it); decoder and preprocessor are the int8/CPU ones.
+#[cfg(all(windows, feature = "openvino"))]
+const PARAKEET_V3_NPU_ARTIFACTS: &[ArtifactSpec] = &[
+    ArtifactSpec { filename: "encoder-model.onnx", exact_bytes: 41_770_866 },
+    ArtifactSpec { filename: "encoder-model.onnx.data", exact_bytes: 2_435_420_160 },
+    ArtifactSpec { filename: "decoder_joint-model.int8.onnx", exact_bytes: 18_202_004 },
+    ArtifactSpec { filename: "nemo128.onnx", exact_bytes: 139_764 },
+    ArtifactSpec { filename: "vocab.txt", exact_bytes: 93_939 },
+];
+
+#[cfg(all(windows, feature = "openvino"))]
 const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
+    PARAKEET_V3_INT8_SPEC,
+    PARAKEET_V2_INT8_SPEC,
     ModelSpec {
-        name: "parakeet-tdt-0.6b-v3-int8",
-        size_mb: 670,
-        quantization: QuantizationType::Int8,
-        speed: "Ultra Fast (v3)",
-        description: "Real time on M4 Max, latest version with int8 quantization",
+        name: "parakeet-tdt-0.6b-v3-npu",
+        size_mb: 2496,
+        quantization: QuantizationType::FP32,
+        speed: "Ultra Fast on Intel NPU (v3)",
+        description: "Runs on the Intel AI Boost NPU, freeing the CPU; falls back to CPU elsewhere",
         source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
-        artifacts: PARAKEET_V3_ARTIFACTS,
-    },
-    ModelSpec {
-        name: "parakeet-tdt-0.6b-v2-int8",
-        size_mb: 661,
-        quantization: QuantizationType::Int8,
-        speed: "Fast (v2)",
-        description: "Previous version with int8 quantization, good balance of speed and accuracy",
-        source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85",
-        artifacts: PARAKEET_V2_ARTIFACTS,
+        artifacts: PARAKEET_V3_NPU_ARTIFACTS,
     },
 ];
+
+#[cfg(not(all(windows, feature = "openvino")))]
+const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[PARAKEET_V3_INT8_SPEC, PARAKEET_V2_INT8_SPEC];
+
+const PARAKEET_V3_INT8_SPEC: ModelSpec = ModelSpec {
+    name: "parakeet-tdt-0.6b-v3-int8",
+    size_mb: 670,
+    quantization: QuantizationType::Int8,
+    speed: "Ultra Fast (v3)",
+    description: "Real time on M4 Max, latest version with int8 quantization",
+    source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+    artifacts: PARAKEET_V3_ARTIFACTS,
+};
+
+const PARAKEET_V2_INT8_SPEC: ModelSpec = ModelSpec {
+    name: "parakeet-tdt-0.6b-v2-int8",
+    size_mb: 661,
+    quantization: QuantizationType::Int8,
+    speed: "Fast (v2)",
+    description: "Previous version with int8 quantization, good balance of speed and accuracy",
+    source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85",
+    artifacts: PARAKEET_V2_ARTIFACTS,
+};
 
 fn find_model_spec(model_name: &str) -> Option<&'static ModelSpec> {
     PARAKEET_MODEL_SPECS
@@ -260,10 +288,22 @@ impl From<std::io::Error> for ParakeetEngineError {
     }
 }
 
+/// Encoder device setting and what the loaded model actually runs on.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceStatus {
+    /// Whether this build can use the NPU/GPU at all (Windows `openvino` builds).
+    pub accelerator_supported: bool,
+    pub preference: DevicePreference,
+    /// `None` when no model is loaded.
+    pub active_device: Option<EncoderDevice>,
+    pub fallback_reason: Option<String>,
+}
+
 pub struct ParakeetEngine {
     models_dir: PathBuf,
     current_model: Arc<RwLock<Option<ParakeetModel>>>,
     current_model_name: Arc<RwLock<Option<String>>>,
+    device_preference: RwLock<DevicePreference>,
     model_lifecycle_lock: Mutex<()>,
     pub(crate) available_models: Arc<RwLock<HashMap<String, ModelInfo>>>,
     active_downloads: Arc<Mutex<ActiveDownloadState>>,
@@ -308,6 +348,7 @@ impl ParakeetEngine {
             models_dir,
             current_model: Arc::new(RwLock::new(None)),
             current_model_name: Arc::new(RwLock::new(None)),
+            device_preference: RwLock::new(DevicePreference::default()),
             model_lifecycle_lock: Mutex::new(()),
             available_models: Arc::new(RwLock::new(HashMap::new())),
             active_downloads: Arc::new(Mutex::new(ActiveDownloadState::default())),
@@ -316,6 +357,11 @@ impl ParakeetEngine {
             #[cfg(test)]
             model_lifecycle_test_hook: Mutex::new(None),
         })
+    }
+
+    pub fn with_device_preference(mut self, preference: DevicePreference) -> Self {
+        self.device_preference = RwLock::new(preference);
+        self
     }
 
     #[cfg(test)]
@@ -460,6 +506,7 @@ impl ParakeetEngine {
 
                 let quantized = model_info.quantization == QuantizationType::Int8;
                 let model_path = model_info.path.clone();
+                let preference = *self.device_preference.read().await;
                 #[cfg(test)]
                 let model_lifecycle_test_hook = self.load_test_hook().await;
                 #[cfg(test)]
@@ -470,7 +517,7 @@ impl ParakeetEngine {
                         hook.load_started.notify_one();
                         runtime_handle.block_on(hook.continue_load.notified());
                     }
-                    ParakeetModel::new(&model_path, quantized)
+                    ParakeetModel::new(&model_path, quantized, preference)
                         .map_err(|error| error.to_string())
                 })
                 .await
@@ -485,13 +532,15 @@ impl ParakeetEngine {
                     anyhow!("Failed to load Parakeet model {}: {}", model_name, error)
                 })?;
 
+                let encoder_device = model.encoder_device();
                 *self.current_model.write().await = Some(model);
                 *self.current_model_name.write().await = Some(model_name.to_string());
 
                 log::info!(
-                    "Successfully loaded Parakeet model: {} ({})",
+                    "Successfully loaded Parakeet model: {} ({}, encoder on {:?})",
                     model_name,
-                    if quantized { "Int8 quantized" } else { "FP32" }
+                    if quantized { "Int8 quantized" } else { "FP32" },
+                    encoder_device
                 );
                 Ok(())
             }
@@ -527,6 +576,45 @@ impl ParakeetEngine {
         }
         self.current_model_name.write().await.take();
         unloaded
+    }
+
+    pub async fn device_status(&self) -> DeviceStatus {
+        let model = self.current_model.read().await;
+        DeviceStatus {
+            accelerator_supported: cfg!(all(windows, feature = "openvino")),
+            preference: *self.device_preference.read().await,
+            active_device: model.as_ref().map(|model| model.encoder_device()),
+            fallback_reason: model
+                .as_ref()
+                .and_then(|model| model.fallback_reason())
+                .map(str::to_owned),
+        }
+    }
+
+    /// Set the encoder device preference. A loaded model is reloaded so the change takes
+    /// effect immediately; returns whether that happened.
+    pub async fn set_device_preference(&self, preference: DevicePreference) -> Result<bool> {
+        let changed = {
+            let mut current = self.device_preference.write().await;
+            let changed = *current != preference;
+            *current = preference;
+            changed
+        };
+        if !changed {
+            return Ok(false);
+        }
+        let loaded = self.current_model_name.read().await.clone();
+        let Some(model_name) = loaded else {
+            return Ok(false);
+        };
+        log::info!(
+            "Parakeet device preference changed to {:?}; reloading {}",
+            preference,
+            model_name
+        );
+        self.unload_model().await;
+        self.load_model(&model_name).await?;
+        Ok(true)
     }
 
     /// Get the currently loaded model name

@@ -1,14 +1,31 @@
-use crate::parakeet_engine::parakeet_engine::{is_download_cancelled, CancelDownloadOutcome};
-use crate::parakeet_engine::{DownloadProgress, ModelInfo, ParakeetEngine};
+use crate::parakeet_engine::parakeet_engine::{
+    is_download_cancelled, CancelDownloadOutcome, DeviceStatus,
+};
+use crate::parakeet_engine::{DevicePreference, DownloadProgress, ModelInfo, ParakeetEngine};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{command, AppHandle, Emitter, Manager, Runtime};
+use tauri_plugin_store::StoreExt;
 
 // Global parakeet engine
 pub static PARAKEET_ENGINE: Mutex<Option<Arc<ParakeetEngine>>> = Mutex::new(None);
 
 // Global models directory path (set during app initialization)
 static MODELS_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+// Saved encoder device preference (read during app initialization)
+static DEVICE_PREFERENCE: Mutex<Option<DevicePreference>> = Mutex::new(None);
+
+const SETTINGS_STORE: &str = "store.json";
+const DEVICE_PREFERENCE_KEY: &str = "parakeetDevicePreference";
+
+fn load_device_preference<R: Runtime>(app: &AppHandle<R>) -> DevicePreference {
+    app.store(SETTINGS_STORE)
+        .ok()
+        .and_then(|store| store.get(DEVICE_PREFERENCE_KEY))
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
+}
 
 /// Initialize the models directory path using app_data_dir
 /// This should be called during app setup before parakeet_init
@@ -30,6 +47,10 @@ pub fn set_models_directory<R: Runtime>(app: &AppHandle<R>) {
 
     let mut guard = MODELS_DIR.lock().unwrap();
     *guard = Some(models_dir);
+
+    let preference = load_device_preference(app);
+    log::info!("Parakeet device preference: {:?}", preference);
+    *DEVICE_PREFERENCE.lock().unwrap() = Some(preference);
 }
 
 /// Get the configured models directory
@@ -45,10 +66,54 @@ pub async fn parakeet_init() -> Result<(), String> {
     }
 
     let models_dir = get_models_directory();
+    let preference = DEVICE_PREFERENCE.lock().unwrap().unwrap_or_default();
     let engine = ParakeetEngine::new_with_models_dir(models_dir)
-        .map_err(|e| format!("Failed to initialize Parakeet engine: {}", e))?;
+        .map_err(|e| format!("Failed to initialize Parakeet engine: {}", e))?
+        .with_device_preference(preference);
     *guard = Some(Arc::new(engine));
     Ok(())
+}
+
+#[command]
+pub async fn parakeet_get_device_status() -> Result<DeviceStatus, String> {
+    let engine = {
+        let guard = PARAKEET_ENGINE.lock().unwrap();
+        guard.as_ref().cloned()
+    };
+
+    if let Some(engine) = engine {
+        Ok(engine.device_status().await)
+    } else {
+        Err("Parakeet engine not initialized".to_string())
+    }
+}
+
+/// Save the encoder device preference and apply it, reloading a loaded model.
+#[command]
+pub async fn parakeet_set_device_preference<R: Runtime>(
+    app_handle: AppHandle<R>,
+    preference: DevicePreference,
+) -> Result<DeviceStatus, String> {
+    let engine = {
+        let guard = PARAKEET_ENGINE.lock().unwrap();
+        guard.as_ref().cloned()
+    };
+    let engine = engine.ok_or_else(|| "Parakeet engine not initialized".to_string())?;
+
+    let store = app_handle
+        .store(SETTINGS_STORE)
+        .map_err(|e| format!("Failed to open settings store: {}", e))?;
+    store.set(DEVICE_PREFERENCE_KEY, serde_json::json!(preference));
+    store
+        .save()
+        .map_err(|e| format!("Failed to save Parakeet device preference: {}", e))?;
+    *DEVICE_PREFERENCE.lock().unwrap() = Some(preference);
+
+    engine
+        .set_device_preference(preference)
+        .await
+        .map_err(|e| format!("Failed to apply Parakeet device preference: {}", e))?;
+    Ok(engine.device_status().await)
 }
 
 #[command]

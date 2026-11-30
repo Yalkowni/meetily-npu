@@ -778,6 +778,8 @@ pub fn run() {
             parakeet_engine::commands::parakeet_init,
             parakeet_engine::commands::parakeet_get_available_models,
             parakeet_engine::commands::parakeet_load_model,
+            parakeet_engine::commands::parakeet_get_device_status,
+            parakeet_engine::commands::parakeet_set_device_preference,
             parakeet_engine::commands::parakeet_get_current_model,
             parakeet_engine::commands::parakeet_is_model_loaded,
             parakeet_engine::commands::parakeet_has_available_models,
