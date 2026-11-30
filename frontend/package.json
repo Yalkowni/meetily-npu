@@ -25,6 +25,8 @@
         "tauri:build:coreml": "tauri build -- --features coreml",
         "tauri:build:openblas": "tauri build -- --features openblas",
         "tauri:build:hipblas": "tauri build -- --features hipblas",
+        "tauri:dev:openvino": "tauri dev -- --features openvino",
+        "tauri:build:openvino": "tauri build -- --features openvino",
         "lint": "next lint"
     },
     "dependencies": {

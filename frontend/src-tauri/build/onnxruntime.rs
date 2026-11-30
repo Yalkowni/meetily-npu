@@ -11,11 +11,13 @@ use std::{
 use std::os::windows::fs::MetadataExt;
 
 const WINDOWS_X64_TARGET: &str = "x86_64-pc-windows-msvc";
-// The GitHub release asset for 1.22.0 is no longer published; the official NuGet package
-// carries byte-identical DLLs (same sizes and SHA-256 as below).
-const ARCHIVE_URL: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.22.0/microsoft.ml.onnxruntime.1.22.0.nupkg";
-const ARCHIVE_SHA256: &str = "d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a";
-const ARCHIVE_SIZE: u64 = 121_402_697;
+
+struct Archive {
+    url: &'static str,
+    size: u64,
+    sha256: &'static str,
+    artifacts: &'static [Artifact],
+}
 
 struct Artifact {
     archive_path: &'static str,
@@ -24,26 +26,153 @@ struct Artifact {
     sha256: &'static str,
 }
 
-const ARTIFACTS: [Artifact; 3] = [
-    Artifact {
-        archive_path: "runtimes/win-x64/native/onnxruntime.dll",
-        output_name: "onnxruntime.dll",
-        size: 12_418_080,
-        sha256: "579b636403983254346a5c1d80bd28f1519cd1e284cd204f8d4ff41f8d711559",
+// The GitHub release asset for 1.22.0 is no longer published; the official NuGet package
+// carries byte-identical DLLs (same sizes and SHA-256 as below).
+const CPU_RUNTIME: &[Archive] = &[Archive {
+    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.22.0/microsoft.ml.onnxruntime.1.22.0.nupkg",
+    size: 121_402_697,
+    sha256: "d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a",
+    artifacts: &[
+        Artifact {
+            archive_path: "runtimes/win-x64/native/onnxruntime.dll",
+            output_name: "onnxruntime.dll",
+            size: 12_418_080,
+            sha256: "579b636403983254346a5c1d80bd28f1519cd1e284cd204f8d4ff41f8d711559",
+        },
+        Artifact {
+            archive_path: "runtimes/win-x64/native/onnxruntime_providers_shared.dll",
+            output_name: "onnxruntime_providers_shared.dll",
+            size: 22_064,
+            sha256: "ba00ea1ef846c9b909c7854bc56c51051a20f9773b3e1153dda118d4b85d0b93",
+        },
+        Artifact {
+            archive_path: "LICENSE",
+            output_name: "onnxruntime-LICENSE.txt",
+            size: 1_094,
+            sha256: "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+        },
+    ],
+}];
+
+// `openvino` feature: ONNX Runtime with the OpenVINO execution provider (Intel NPU/GPU).
+// The EP is ABI-bound to the OpenVINO release it was built against: onnxruntime-openvino
+// 1.24.1 loads only with OpenVINO 2025.4.x (2025.3 and 2026.x fail with missing symbols),
+// so both wheels are pinned together. Only the DLLs needed for the NPU and GPU devices are
+// staged; the CPU plugin and non-ONNX frontends are left out.
+const OPENVINO_RUNTIME: &[Archive] = &[
+    Archive {
+        url: "https://files.pythonhosted.org/packages/59/37/d301f2c68b19a9485ed5db3047e0fb52478f3e73eb08c7d2a7c61be7cc1c/onnxruntime_openvino-1.24.1-cp312-cp312-win_amd64.whl",
+        size: 13_658_075,
+        sha256: "f186335a9c9b255633275290da7521d3d4d14c7773fee3127bfa040234d3fa5a",
+        artifacts: &[
+            Artifact {
+                archive_path: "onnxruntime/capi/onnxruntime.dll",
+                output_name: "onnxruntime.dll",
+                size: 16_161_648,
+                sha256: "66e62f7bebf65b048ff1a93c40a73df93c36f93ce5bb085076de92b1a1e754fd",
+            },
+            Artifact {
+                archive_path: "onnxruntime/capi/onnxruntime_providers_shared.dll",
+                output_name: "onnxruntime_providers_shared.dll",
+                size: 22_384,
+                sha256: "5cb1ffe332a2bca0f3957d0a484394d505b0cfdc048daee7a8d0568f86c697d3",
+            },
+            Artifact {
+                archive_path: "onnxruntime/capi/onnxruntime_providers_openvino.dll",
+                output_name: "onnxruntime_providers_openvino.dll",
+                size: 1_351_024,
+                sha256: "85bddbff00fb464d3fe2669993845769d42a8c570ddd947d20ad1aebe4096ef1",
+            },
+            Artifact {
+                archive_path: "onnxruntime/LICENSE",
+                output_name: "onnxruntime-LICENSE.txt",
+                size: 1_094,
+                sha256: "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+            },
+            Artifact {
+                archive_path: "onnxruntime/ThirdPartyNotices.txt",
+                output_name: "onnxruntime-ThirdPartyNotices.txt",
+                size: 331_175,
+                sha256: "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866",
+            },
+        ],
     },
-    Artifact {
-        archive_path: "runtimes/win-x64/native/onnxruntime_providers_shared.dll",
-        output_name: "onnxruntime_providers_shared.dll",
-        size: 22_064,
-        sha256: "ba00ea1ef846c9b909c7854bc56c51051a20f9773b3e1153dda118d4b85d0b93",
-    },
-    Artifact {
-        archive_path: "LICENSE",
-        output_name: "onnxruntime-LICENSE.txt",
-        size: 1_094,
-        sha256: "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+    Archive {
+        url: "https://files.pythonhosted.org/packages/64/c2/582bd6d01fc6588bfe35c0f363d294a54daa4587cafe30e932fa51420d04/openvino-2025.4.1-20426-cp312-cp312-win_amd64.whl",
+        size: 41_791_284,
+        sha256: "c50293d1463698012eaa526dcc83f841b85a3f4952eea4c9445c83e0346f8e80",
+        artifacts: &[
+            Artifact {
+                archive_path: "openvino/libs/openvino.dll",
+                output_name: "openvino.dll",
+                size: 15_156_080,
+                sha256: "28fc34988e653d3710a75c654be1a8a18f26c00c35809db3846ebe5083335082",
+            },
+            Artifact {
+                archive_path: "openvino/libs/openvino_intel_npu_plugin.dll",
+                output_name: "openvino_intel_npu_plugin.dll",
+                size: 4_593_520,
+                sha256: "d550e983c7f993c643a4908b6e41369ff57fe1ee0fbef9e227aab5e4dd4fa5a7",
+            },
+            Artifact {
+                archive_path: "openvino/libs/openvino_intel_gpu_plugin.dll",
+                output_name: "openvino_intel_gpu_plugin.dll",
+                size: 32_447_856,
+                sha256: "41da8f28ca387aca0c3198060c322f3affb9a4bf51773af6a07b526daf680f23",
+            },
+            Artifact {
+                archive_path: "openvino/libs/openvino_onnx_frontend.dll",
+                output_name: "openvino_onnx_frontend.dll",
+                size: 4_309_872,
+                sha256: "287080fd413711e645667f4a3a56172a639fd999dd10ca700ce4c2a82d1449b7",
+            },
+            Artifact {
+                archive_path: "openvino/libs/tbb12.dll",
+                output_name: "tbb12.dll",
+                size: 192_880,
+                sha256: "18866358d94d8657feabf3cd05e205904b6cee2da99a00a5e08f82eb7c41ad02",
+            },
+            Artifact {
+                archive_path: "openvino-2025.4.1.dist-info/licenses/LICENSE",
+                output_name: "openvino-LICENSE.txt",
+                size: 11_357,
+                sha256: "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+            },
+            Artifact {
+                archive_path: "openvino-2025.4.1.dist-info/licenses/licensing/runtime-third-party-programs.txt",
+                output_name: "openvino-runtime-third-party-programs.txt",
+                size: 98_131,
+                sha256: "7a8dce1367db91f163881aac0476e6e565dd47a22601ce58f4dc883c78cdb8e5",
+            },
+            Artifact {
+                archive_path: "openvino-2025.4.1.dist-info/licenses/licensing/onetbb_third-party-programs.txt",
+                output_name: "openvino-onetbb-third-party-programs.txt",
+                size: 46_979,
+                sha256: "b10997cc50652ba6ab365e3bc43e13057681cd4a56533b46171529bd249749f3",
+            },
+            Artifact {
+                archive_path: "openvino-2025.4.1.dist-info/licenses/licensing/onednn_third-party-programs.txt",
+                output_name: "openvino-onednn-third-party-programs.txt",
+                size: 28_475,
+                sha256: "f1b16991dfe8488f3f5f07cccba575c31c91175a9f2c8d9e1569665f86e0b2f6",
+            },
+        ],
     },
 ];
+
+fn selected_runtime() -> &'static [Archive] {
+    if env::var_os("CARGO_FEATURE_OPENVINO").is_some() {
+        OPENVINO_RUNTIME
+    } else {
+        CPU_RUNTIME
+    }
+}
+
+fn artifacts() -> impl Iterator<Item = &'static Artifact> {
+    selected_runtime()
+        .iter()
+        .flat_map(|archive| archive.artifacts.iter())
+}
 
 pub fn ensure_onnxruntime_runtime() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
@@ -132,7 +261,9 @@ pub fn ensure_onnxruntime_runtime() {
     let _ = fs::remove_file(&temporary_archive);
     let _ = fs::remove_dir_all(&temporary_destination);
 
-    let result = stage_runtime(&temporary_archive, &temporary_destination);
+    let result = selected_runtime()
+        .iter()
+        .try_for_each(|archive| stage_archive(archive, &temporary_archive, &temporary_destination));
     let _ = fs::remove_file(&temporary_archive);
 
     if let Err(error) = result {
@@ -157,20 +288,20 @@ pub fn ensure_onnxruntime_runtime() {
     );
 }
 
-fn stage_runtime(archive_path: &Path, destination: &Path) -> Result<(), String> {
-    download_archive(archive_path)?;
-    verify_file(archive_path, ARCHIVE_URL, ARCHIVE_SIZE, ARCHIVE_SHA256)?;
+fn stage_archive(archive: &Archive, archive_path: &Path, destination: &Path) -> Result<(), String> {
+    download_archive(archive, archive_path)?;
+    verify_file(archive_path, archive.url, archive.size, archive.sha256)?;
 
     fs::create_dir_all(destination)
         .map_err(|error| format!("failed to create {}: {error}", destination.display()))?;
 
     let archive_file = File::open(archive_path)
         .map_err(|error| format!("failed to open {}: {error}", archive_path.display()))?;
-    let mut archive = zip::ZipArchive::new(archive_file)
+    let mut zip = zip::ZipArchive::new(archive_file)
         .map_err(|error| format!("failed to read ONNX Runtime archive: {error}"))?;
 
-    for artifact in ARTIFACTS {
-        let mut source = archive.by_name(artifact.archive_path).map_err(|error| {
+    for artifact in archive.artifacts {
+        let mut source = zip.by_name(artifact.archive_path).map_err(|error| {
             format!(
                 "missing {} in ONNX Runtime archive: {error}",
                 artifact.archive_path
@@ -192,20 +323,20 @@ fn stage_runtime(archive_path: &Path, destination: &Path) -> Result<(), String> 
     Ok(())
 }
 
-fn download_archive(destination: &Path) -> Result<(), String> {
+fn download_archive(archive: &Archive, destination: &Path) -> Result<(), String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(600))
         .build()
         .map_err(|error| format!("failed to create download client: {error}"))?;
     let mut response = client
-        .get(ARCHIVE_URL)
+        .get(archive.url)
         .send()
         .map_err(|error| format!("failed to download ONNX Runtime: {error}"))?
         .error_for_status()
         .map_err(|error| format!("ONNX Runtime download failed: {error}"))?;
     let mut file = File::create(destination)
         .map_err(|error| format!("failed to create {}: {error}", destination.display()))?;
-    copy_exact(&mut response, &mut file, ARCHIVE_SIZE)
+    copy_exact(&mut response, &mut file, archive.size)
 }
 
 fn copy_exact<R: Read, W: Write>(
@@ -287,9 +418,7 @@ fn verify_staged_runtime(destination: &Path) -> Result<(), String> {
         }
 
         let name = entry.file_name();
-        if !ARTIFACTS
-            .iter()
-            .any(|artifact| name.as_os_str() == artifact.output_name)
+        if !artifacts().any(|artifact| name.as_os_str() == artifact.output_name)
         {
             return Err(format!(
                 "runtime stage contains undeclared entry {}",
@@ -298,7 +427,7 @@ fn verify_staged_runtime(destination: &Path) -> Result<(), String> {
         }
     }
 
-    for artifact in ARTIFACTS {
+    for artifact in artifacts() {
         verify_file(
             &destination.join(artifact.output_name),
             artifact.output_name,
