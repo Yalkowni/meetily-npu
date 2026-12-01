@@ -21,14 +21,19 @@ This fork moves the heavy AI work onto the NPU:
 The CPU stays almost idle. Everything still runs **on your laptop**: no audio, transcript or
 summary leaves it.
 
-It also adds:
+### What's added on top of Meetily
 
-- hold-to-dictate in any app
-- automatic detection of Zoom, Teams, Meet, Webex and Slack calls
-- optional screen recording
-- a checklist of action items with a follow-up email
-- naming speakers, with voices remembered
-- "Ask your meetings": questions about past meetings, answered with sources
+| Feature | What it does | Where |
+|---|---|---|
+| **Transcription on the NPU** | Live and imported transcription run on the NPU instead of the CPU, with automatic fallback to the CPU | Settings → Transcription (Auto / NPU / CPU, shows where it runs) |
+| **Speaker identification** | Labels who is talking ("Speaker 1, 2, …"); the voice model also runs on the NPU | Settings → Transcription |
+| **Speaker names** | Click a speaker label to name them; tick "Remember this voice" and future meetings label that person automatically (voiceprints stay on your laptop) | Click a speaker tag in any transcript |
+| **Summaries on the NPU** | Qwen3 1.7B summarizes a meeting in seconds on the NPU while the CPU stays free | Settings → Summary → built-in AI → "Qwen3 1.7B on NPU" |
+| **Action items** | Turns the summary's action items into a checklist with owners and deadlines; copy it, or copy a ready-made follow-up email | A meeting's Summary tab |
+| **Ask your meetings** | Ask questions about past meetings in any language ("What did we decide about pricing?") and get an answer with numbered sources that open the meeting | Sidebar → Ask your meetings |
+| **Hold-to-dictate** | Hold a key in any app (Copilot key by default), speak, release: the text is typed where your cursor is, about 0.25 s after you let go. Works like EZSTT / Wispr Flow, fully offline | Settings → Dictation |
+| **Meeting detection** | Notices when a Zoom, Teams, Meet, Webex or Slack call starts (by microphone use) and offers to record, or records automatically and stops when the call ends | Settings → Recordings |
+| **Screen recording** | Optionally records the screen during a meeting (GPU-encoded) and merges it with the meeting audio into one video | Settings → Recordings; "Video" button on a meeting |
 
 ### How much faster?
 
@@ -110,10 +115,6 @@ A privacy-first AI meeting assistant that captures, transcribes, and summarizes 
 
 ---
 
-> **Meetily PRO Upgrade Offer** - Meetily PRO is available for users who need speaker identification, API, MCP and other integrations, advanced exports, custom summary workflows, and team-ready features. Use coupon code **LAUNCH20** for **20% off** until the next Meetily Community Edition release. Pro adds speaker identification (who said what), custom summary templates, PDF/DOCX export, and MCP, CLI and webhook integrations. [Explore Meetily PRO →](https://meetily.ai/pro/)
-
----
-
 <details>
 <summary>Table of Contents</summary>
 
@@ -124,7 +125,6 @@ A privacy-first AI meeting assistant that captures, transcribes, and summarizes 
 - [Key Features in Action](#key-features-in-action)
 - [System Architecture](#system-architecture)
 - [For Developers](#for-developers)
-- [Meetily PRO](#meetily-pro)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -370,46 +370,6 @@ For more details, see the [Architecture documentation](docs/architecture.md).
 ## For Developers
 
 If you want to contribute to Meetily or build it from source, you'll need to have Rust and Node.js installed. For detailed build instructions, please see the [Building from Source guide](docs/BUILDING.md).
-
-## Meetily Pro
-
-<p align="center">
-    <img src="docs/pv2.1.png" width="650" style="border-radius: 10px;" alt="Upcoming version" />
-</p>
-
-**Meetily PRO** is a professional solution with advanced features for serious users and teams. 
-
-### Community Thank-You Offer
-
-Meetily Community Edition will remain **free and open source (MIT)**. PRO exists for users and teams who want a more advanced meeting workflow, including speaker identification, custom summary templates, advanced exports, auto-meeting detection, and AI assistant integrations (MCP, CLI, webhooks), and self-hosted deployment options for teams.
-
-For the community that helped Meetily grow, we are making the upgrade easier: use coupon code **LAUNCH20** for **20% off Meetily PRO** until the next Meetily Community Edition release.
-
-### Key Advantages Over Community Edition:
-
-- **Custom Summary Templates**: Tailor summaries to your specific workflow and needs
-- **Advanced Export Options**: PDF, DOCX, and Markdown exports with formatting
-- **Auto-detect and Join Meetings**: Automatic meeting detection and joining
-- **Speaker Identification**: Who said what, on your device, live and on imported audio
-- **Chat with Meetings**: AI-powered meeting insights and queries *(Coming Soon)*
-- **Calendar Integration**: Seamless integration with your calendar *(Coming Soon)*
-- **Self-Hosted Deployment**: Deploy on your own infrastructure for teams with our enterprise plan
-- **GDPR Compliance Built-In**: Privacy by design architecture with complete audit trails
-- **Priority Support**: Dedicated support for PRO users
-
-### Who is PRO for?
-
-- **Teams and organizations** (2-100 users) requiring self-hosted deployment
-- **Power users** who need advanced export formats and custom workflows
-- **Compliance-focused organizations** requiring GDPR readiness
-
-> **Note:** Meetily Community Edition remains **free & open source forever** (MIT) with local transcription, AI summaries, and core features. PRO is a separate professional solution for users who need enhanced accuracy and advanced capabilities.
-
-Pro is $10/user/month, billed annually, with a 14-day free trial.
-
-For organizations needing 100+ users or managed compliance solutions, explore [https://meetily.ai/](https://meetily.ai/pricing).
-
-**Learn more about pricing and features:** [https://meetily.ai/pro/](https://meetily.ai/pro/)
 
 ## Contributing
 
