@@ -25,7 +25,9 @@ pub(crate) async fn unload_engine_after_batch(use_parakeet: bool) {
         return;
     }
 
-    if use_parakeet {
+    if use_parakeet && crate::dictation::keeps_model_loaded() {
+        log::info!("Keeping Parakeet model loaded after batch: dictation is on");
+    } else if use_parakeet {
         use crate::parakeet_engine::commands::PARAKEET_ENGINE;
         let engine = {
             let guard = PARAKEET_ENGINE.lock().unwrap_or_else(|e| e.into_inner());

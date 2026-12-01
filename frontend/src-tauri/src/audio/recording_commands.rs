@@ -1050,6 +1050,9 @@ async fn stop_recording_for_session<R: Runtime>(
     };
 
     match config.as_deref() {
+        Some("parakeet") if crate::dictation::keeps_model_loaded() => {
+            info!("🦜 Keeping Parakeet model loaded for dictation");
+        }
         Some("parakeet") => {
             info!("🦜 Unloading Parakeet model...");
             let engine_clone = {
