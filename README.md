@@ -97,6 +97,7 @@ low-power work.
 | Hold-to-dictate | Settings → Dictation | Hold the Copilot key (or another key) anywhere, speak, release: text is pasted where the cursor is, ~250 ms after release |
 | Meeting detection | Settings → Recordings | Notices Zoom/Teams/Meet/Webex/Slack calls by microphone use; asks to record, or records automatically and stops when the call ends |
 | Screen recording | Settings → Recordings | Optional screen video, GPU-encoded (Quick Sync), merged with the meeting audio |
+| Summaries on the NPU | Settings → Summary → built-in AI | "Qwen3 1.7B on NPU": a 7-minute meeting summarized in ~8 s using ~2 CPU-seconds; GPU/CPU fallback |
 
 **How it was tested:** [docs/FORK_FEATURES.md](docs/FORK_FEATURES.md) has the test method and
 results for each feature. Non-Windows builds and the stock CPU path are unchanged.

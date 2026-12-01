@@ -59,6 +59,76 @@ with FP16 precision:
 
 The one-time compile briefly used all 16 GB of RAM on this laptop.
 
+The app's own Rust code on the same 7.2-minute meeting:
+
+| Mode | Device | Speed | CPU time |
+|---|---|---|---|
+| Live | Hexagon NPU | 23.5× realtime | **1.95 CPU-s** |
+| Live | Oryon CPU, int8 (stock) | 27.1× | 46 CPU-s |
+| Live | Oryon CPU, FP32 | 15.3× | 101 CPU-s |
+| Import | **Hexagon NPU** | **64.7×** | **1.41 CPU-s** |
+| Import | Oryon CPU, int8 (stock) | 25.2× | 52 CPU-s |
+
+The cached NPU model loads in 1.9 s; the first run's compile took 242 s. In live mode the
+Snapdragon's fast CPU cores keep up with the NPU on wall-clock time, but they use about 24× more
+CPU, which means battery and heat.
+
+Building natively on ARM64 needed these build-environment additions:
+- Visual Studio's ARM64 `clang` on PATH (used by `ring`).
+- Visual Studio's `cmake` on PATH (used by whisper.cpp).
+- With Rust 1.100's build-dir layout, `ort-sys` copies DLLs into `target\release\build\examples`
+  and `\deps`. Create those folders first.
+
+## Meeting summaries on the NPU (Intel)
+
+The built-in summarizer can also run on the NPU: **"Qwen3 1.7B on NPU"** in the built-in
+model list, in `openvino` builds only.
+
+| | 7-min meeting (1.2k tokens) | ~50-min meeting (7k tokens) |
+|---|---|---|
+| Time to first word | 1.1 s | 4.5 s |
+| Writing speed | 43 tokens/s | 32 tokens/s |
+| Whole summary | **~8 s** | **~14 s** |
+| CPU time | **2.3 CPU-s** | 4.5 CPU-s |
+
+**Model bake-off** on a product-meeting transcript with planted decisions, owners and deadlines:
+
+| Model / device | Size | Time | CPU | Quality |
+|---|---|---|---|---|
+| **Qwen3 1.7B, NPU, INT4 sym g128** | **1.0 GB** | **7.8 s** | **2.3 s** | Best: every decision, owner and deadline |
+| Phi-3.5-mini, NPU (Intel's `-cw` build) | 2.0 GB | 26 s | 7.3 s | Good, a few wrong details |
+| Qwen3 1.7B, Arc GPU | 1.2 GB | 8.8 s | 9.0 s | Good |
+| Qwen3 1.7B, CPU | 1.2 GB | 19 s | 65 s | Good |
+| Qwen3 1.7B, NPU, INT4 channel-wise | 1.0 GB | n/a | n/a | Repetition loop |
+
+**How it works**
+
+- **A separate helper process.** `ov-llm-helper` speaks the existing `llama-helper` protocol,
+  so prompts, templates and chunking are unchanged. It drives OpenVINO GenAI's
+  `LLMPipeline` through its C API. Order of devices: NPU → GPU → CPU (CPU: 11–22 s per
+  summary).
+- **Its own OpenVINO.** The helper and its OpenVINO GenAI 2026.5 runtime live in their own
+  `ov-genai\` folder, because the speech engine needs OpenVINO 2025.4.1 next to the main
+  executable.
+- **One download file.** The model ships as a single `.ovnpu.tar` so Meetily's existing
+  downloader works. The helper unpacks it on first use.
+
+**Findings**
+
+- **The 4-bit format matters.** NPUs reject the usual group-wise asymmetric INT4. Intel's
+  NPU-ready channel-wise builds compile, but a 1.7B model loses too much accuracy that way
+  and loops. Symmetric INT4 with group size 128 (`optimum-cli export openvino --weight-format
+  int4 --sym --group-size 128`) compiles on the NPU and was the most accurate option.
+- **Ship OpenVINO's NPU compiler.** Without `openvino_intel_npu_compiler.dll` the plugin falls
+  back to the compiler in the NPU driver. Its graph for this model ran 40× slower: 308 s
+  instead of 8 s per summary.
+- **Use fixed sizes.** NPU graphs have fixed shapes: 8,192 prompt tokens + 1,024 response
+  tokens. Meetily chunks transcripts at 6,144 tokens to stay inside that.
+- **Leave the chat template out of the tokenizer.** Meetily formats prompts itself, and
+  GenAI's C API can't switch template application off.
+- **Qwen3 thinking.** The model is used in non-thinking mode (an empty `<think>` block in the
+  template).
+
 ## How it works
 
 - **One static window.** The NPU needs fixed tensor shapes. Every speech segment is
