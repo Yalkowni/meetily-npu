@@ -137,9 +137,13 @@ realfft = "3.4.0"
 regex = "1.11.0"
 sha2 = "0.10"     # verifies the downloaded speaker-identification model
 ndarray = "0.16"
+# "Ask your meetings": tokenizer for the multilingual-e5-small embedding model (pure Rust regex)
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
 bytes = { version = "1.9.0", features = ["serde"] }
 
-esaxx-rs = "0.1.10"
+# No C++ suffix array: its static-CRT objects clash with the rest of the (dynamic-CRT) build
+# once the tokenizer links esaxx; tokenizers only needs the pure-Rust implementation.
+esaxx-rs = { version = "0.1.10", default-features = false }
 symphonia = { version = "0.5.4", features = ["aac", "isomp4", "mp3", "flac", "ogg", "vorbis", "pcm", "wav", "opt-simd"] }
 rand = "0.8.5"
 rayon = "1.10"

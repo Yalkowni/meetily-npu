@@ -46,6 +46,11 @@ impl SpeakerClusterer {
     pub fn speaker_count(&self) -> usize {
         self.centroids.len()
     }
+
+    /// Running centroid of speaker `index` (unnormalized sum direction is what matters).
+    pub fn centroid(&self, index: usize) -> &[f32] {
+        &self.centroids[index]
+    }
 }
 
 fn cosine(a: &[f32], b: &[f32]) -> f32 {

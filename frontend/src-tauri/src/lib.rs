@@ -45,6 +45,7 @@ pub mod database;
 pub mod diarization;
 pub mod dictation;
 pub mod meeting_detect;
+pub mod meeting_intel;
 pub mod screen_record;
 pub mod doodle;
 pub mod notifications;
@@ -818,6 +819,16 @@ pub fn run() {
             meeting_detect::commands::meeting_detection_get_status,
             meeting_detect::commands::meeting_detection_set_settings,
             meeting_detect::commands::meeting_prompt_respond,
+            meeting_intel::commands::action_items_get,
+            meeting_intel::commands::action_items_set_done,
+            meeting_intel::commands::action_items_follow_up_email,
+            meeting_intel::commands::speakers_list,
+            meeting_intel::commands::speakers_rename,
+            meeting_intel::commands::voices_list,
+            meeting_intel::commands::voices_delete,
+            meeting_intel::commands::search_status,
+            meeting_intel::commands::search_prepare,
+            meeting_intel::commands::search_ask,
             screen_record::commands::screen_recording_get_status,
             screen_record::commands::screen_recording_set_settings,
             screen_record::commands::screen_recording_find,

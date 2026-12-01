@@ -9,6 +9,7 @@ pub mod clusterer;
 pub mod commands;
 pub mod embedder;
 pub mod fbank;
+pub mod voices;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -29,6 +30,62 @@ const MODEL_SHA256: &str = "e9848563da86f263117134dfd7ad63c92355b37de492b55e3254
 struct Diarizer {
     embedder: SpeakerEmbedder,
     clusterer: SpeakerClusterer,
+    /// Name from the voice library for each speaker in this recording, once recognized.
+    names: Vec<Option<String>>,
+    /// Segments assigned to each speaker (identification is retried as the centroid settles).
+    counts: Vec<u32>,
+}
+
+impl Diarizer {
+    fn new(embedder: SpeakerEmbedder) -> Self {
+        Self { embedder, clusterer: SpeakerClusterer::new(DEFAULT_THRESHOLD), names: Vec::new(), counts: Vec::new() }
+    }
+
+    fn reset(&mut self) {
+        self.clusterer = SpeakerClusterer::new(DEFAULT_THRESHOLD);
+        self.names.clear();
+        self.counts.clear();
+    }
+
+    fn label(&self, speaker: usize) -> String {
+        self.names.get(speaker).cloned().flatten().unwrap_or_else(|| format!("Speaker {}", speaker + 1))
+    }
+
+    /// Assign a segment to a speaker and return the label to show.
+    fn assign(&mut self, embedding: &[f32]) -> String {
+        let speaker = self.clusterer.assign(embedding);
+        if self.names.len() <= speaker {
+            self.names.resize(speaker + 1, None);
+            self.counts.resize(speaker + 1, 0);
+        }
+        self.counts[speaker] += 1;
+        // Try the voice library when a speaker first appears and as their centroid settles.
+        let count = self.counts[speaker];
+        if self.names[speaker].is_none() && (count <= 3 || count % 5 == 0) {
+            let taken: Vec<String> = self.names.iter().flatten().cloned().collect();
+            if let Some(name) = voices::identify(self.clusterer.centroid(speaker), &taken) {
+                log::info!("Speaker {} recognized as a saved voice", speaker + 1);
+                self.names[speaker] = Some(name);
+            }
+        }
+        self.label(speaker)
+    }
+
+    fn session(&self) -> Vec<voices::SessionSpeaker> {
+        (0..self.clusterer.speaker_count())
+            .map(|i| {
+                let mut embedding = self.clusterer.centroid(i).to_vec();
+                voices::normalize(&mut embedding);
+                voices::SessionSpeaker { label: self.label(i), embedding }
+            })
+            .collect()
+    }
+}
+
+/// Speakers of the current recording with their voiceprints (saved with the meeting so a later
+/// rename can teach the voice library).
+pub fn session_speakers() -> Vec<voices::SessionSpeaker> {
+    DIARIZER.lock().unwrap().as_ref().map(Diarizer::session).unwrap_or_default()
 }
 
 static DIARIZER: Mutex<Option<Diarizer>> = Mutex::new(None);
@@ -83,10 +140,7 @@ pub async fn ensure_model(models_dir: &Path, progress: impl Fn(u64, u64)) -> Res
 /// Load the speaker model (blocking; call from a blocking context).
 pub fn load(model_path: &Path, prefer_accelerator: bool) -> Result<()> {
     let embedder = SpeakerEmbedder::new(model_path, prefer_accelerator)?;
-    *DIARIZER.lock().unwrap() = Some(Diarizer {
-        embedder,
-        clusterer: SpeakerClusterer::new(DEFAULT_THRESHOLD),
-    });
+    *DIARIZER.lock().unwrap() = Some(Diarizer::new(embedder));
     Ok(())
 }
 
@@ -105,7 +159,7 @@ pub fn active_device() -> Option<crate::parakeet_engine::EncoderDevice> {
 /// Start numbering speakers from scratch (call when a recording or import starts).
 pub fn reset_speakers() {
     if let Some(diarizer) = DIARIZER.lock().unwrap().as_mut() {
-        diarizer.clusterer = SpeakerClusterer::new(DEFAULT_THRESHOLD);
+        diarizer.reset();
     }
 }
 
@@ -200,8 +254,7 @@ pub fn label_segment(samples: &[f32]) -> Option<String> {
     let diarizer = guard.as_mut()?;
     match diarizer.embedder.embed(samples) {
         Ok(Some(embedding)) => {
-            let speaker = diarizer.clusterer.assign(&embedding);
-            Some(format!("Speaker {}", speaker + 1))
+            Some(diarizer.assign(&embedding))
         }
         Ok(None) => None,
         Err(error) => {

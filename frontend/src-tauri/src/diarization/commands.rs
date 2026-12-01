@@ -61,6 +61,24 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
     };
     let models_dir = app_data_dir.join("models");
     *MODELS_DIR.lock().unwrap() = Some(models_dir.clone());
+    crate::diarization::voices::init(&app_data_dir);
+
+    // Keep each recording's speaker voiceprints with the meeting, so renaming a speaker later
+    // can teach the voice library.
+    {
+        use tauri::Listener;
+        app.listen("recording-stopped", |event| {
+            let folder = serde_json::from_str::<serde_json::Value>(event.payload())
+                .ok()
+                .and_then(|v| v.get("folder_path").and_then(|f| f.as_str()).map(std::path::PathBuf::from));
+            if let Some(folder) = folder {
+                let speakers = crate::diarization::session_speakers();
+                if let Err(error) = crate::diarization::voices::save_session(&folder, &speakers) {
+                    log::warn!("Could not save speaker voiceprints: {}", error);
+                }
+            }
+        });
+    }
 
     if is_enabled(app) && crate::diarization::is_model_downloaded(&models_dir) {
         let prefer = prefer_accelerator(app);

@@ -659,6 +659,9 @@ async fn run_import<R: Runtime>(
     if let Err(e) = write_transcripts_json(&meeting_folder, &segments) {
         warn!("Failed to write transcripts.json: {}", e);
     }
+    if let Err(e) = crate::diarization::voices::save_session(&meeting_folder, &crate::diarization::session_speakers()) {
+        warn!("Failed to save speaker voiceprints: {}", e);
+    }
 
     if let Err(e) = write_import_metadata(
         &meeting_folder,
