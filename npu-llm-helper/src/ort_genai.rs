@@ -79,8 +79,13 @@ fn ort_dir(helper_dir: &Path) -> PathBuf {
     if let Ok(dir) = std::env::var("MEETILY_ORT_DIR") {
         return PathBuf::from(dir);
     }
-    // Installed layout: <app>\npu-llm\npu-llm-helper.exe next to <app>\onnxruntime.dll.
-    helper_dir.parent().map(Path::to_path_buf).unwrap_or_else(|| helper_dir.to_path_buf())
+    // Installed: <app>\npu-llm\npu-llm-helper.exe and <app>\onnxruntime.dll.
+    // Source tree: binaries\npu-llm\npu-llm-helper.exe and binaries\onnxruntime\onnxruntime.dll.
+    let parent = helper_dir.parent().map(Path::to_path_buf).unwrap_or_else(|| helper_dir.to_path_buf());
+    [parent.clone(), parent.join("onnxruntime")]
+        .into_iter()
+        .find(|dir| dir.join("onnxruntime.dll").exists())
+        .unwrap_or(parent)
 }
 
 impl OrtGenAi {
