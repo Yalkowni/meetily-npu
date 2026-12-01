@@ -85,6 +85,10 @@ low-power work.
   1.63% word error rate.
 - **Snapdragon X Elite.** The Hexagon NPU encodes a 30 s window in 250 ms (CPU: 6.1 s), with
   an identical transcript.
+- **AMD Ryzen AI: experimental and untested.** Support for the AMD NPU (Ryzen AI 300, Ryzen
+  AI Max and newer) is being written without access to an AMD laptop, so it has **not been
+  run on real AMD hardware**. AMD laptops fall back to the CPU, which works as in upstream
+  Meetily. Reports from Ryzen AI owners are very welcome.
 - **Dead ends.** Short or stitched windows lost words; the int8 model doesn't compile for
   the NPU. That's why the design uses one padded 30 s window with an FP16 encoder.
 
