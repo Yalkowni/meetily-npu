@@ -656,7 +656,8 @@ impl SidecarManager {
         };
 
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(60));
+            // Every 10 s, so the 30 s NPU timeout is honoured promptly.
+            let mut interval = tokio::time::interval(Duration::from_secs(10));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
             loop {
@@ -675,13 +676,17 @@ impl SidecarManager {
                 }
 
                 let idle_secs = manager.seconds_since_activity().await;
+                let timeout = models::idle_timeout_for(
+                    manager.current_model_path.read().await.as_deref(),
+                    manager.idle_timeout_secs,
+                );
                 log::debug!("Idle check: {}s since last activity", idle_secs);
 
-                if idle_secs > manager.idle_timeout_secs {
+                if idle_secs > timeout {
                     log::info!(
                         "Sidecar idle for {}s (timeout: {}s), shutting down",
                         idle_secs,
-                        manager.idle_timeout_secs
+                        timeout
                     );
 
                     if let Err(e) = manager.shutdown().await {

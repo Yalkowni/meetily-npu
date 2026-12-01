@@ -458,6 +458,16 @@ pub const DEFAULT_MAX_TOKENS: i32 = 4096;
 
 /// Idle timeout for sidecar (seconds) - can be overridden via LLAMA_IDLE_TIMEOUT env var
 pub const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 300; // 5 minutes
+/// NPU models reload in ~3 s but hold up to ~3 GB while loaded, so free them sooner.
+pub const NPU_IDLE_TIMEOUT_SECS: u64 = 30;
+
+/// How long a loaded model may sit idle before the helper is shut down.
+pub fn idle_timeout_for(model_path: Option<&std::path::Path>, default_secs: u64) -> u64 {
+    match model_path {
+        Some(path) if is_npu_model_file(path) => default_secs.min(NPU_IDLE_TIMEOUT_SECS),
+        _ => default_secs,
+    }
+}
 
 /// Generation timeout (how long to wait for a response)
 pub const GENERATION_TIMEOUT_SECS: u64 = 900; // 15 minutes
@@ -465,6 +475,18 @@ pub const GENERATION_TIMEOUT_SECS: u64 = 900; // 15 minutes
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn npu_models_unload_after_30_seconds() {
+        use std::path::Path;
+        for npu in ["qwen3-1.7b-npu-int4.ovnpu.tar", "qwen3-1.7b-x-elite.qnnnpu.zip", "qwen3-1.7b-ryzenai-1.9.rainpu.tar"] {
+            assert_eq!(idle_timeout_for(Some(Path::new(npu)), 300), 30, "{}", npu);
+        }
+        assert_eq!(idle_timeout_for(Some(Path::new("Qwen3.5-2B-Q4_K_M.gguf")), 300), 300);
+        assert_eq!(idle_timeout_for(None, 300), 300);
+        // A shorter user setting (LLAMA_IDLE_TIMEOUT) still wins.
+        assert_eq!(idle_timeout_for(Some(Path::new("m.ovnpu.tar")), 10), 10);
+    }
 
     #[test]
     fn qwen35_models_are_registered_with_expected_metadata() {
