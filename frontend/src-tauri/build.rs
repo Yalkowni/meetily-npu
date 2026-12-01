@@ -6,6 +6,8 @@ mod onnxruntime;
 mod ov_genai;
 
 fn main() {
+    emit_parakeet_backend_cfgs();
+
     // GPU Acceleration Detection and Build Guidance
     detect_and_report_gpu_capabilities();
 
@@ -25,6 +27,41 @@ fn main() {
     ov_genai::ensure_ov_genai_runtime();
 
     tauri_build::build()
+}
+
+/// Parakeet encoder accelerator backend, as cfgs for the crate:
+/// - `parakeet_openvino`: Windows with the `openvino` feature (Intel NPU/GPU).
+/// - `parakeet_qnn`: Windows ARM64 with the `qnn` feature (Snapdragon Hexagon NPU).
+/// - `parakeet_accel`: either of them.
+///
+/// MEETILY_QNN_TYPECHECK=1 also sets `parakeet_qnn` on x64 (without the `qnn` feature, so
+/// the x64 CPU runtime is still bundled). It only exists so the QNN code can be
+/// type-checked on machines without the MSVC ARM64 toolchain; such a build cannot use QNN.
+fn emit_parakeet_backend_cfgs() {
+    println!("cargo:rustc-check-cfg=cfg(parakeet_openvino)");
+    println!("cargo:rustc-check-cfg=cfg(parakeet_qnn)");
+    println!("cargo:rustc-check-cfg=cfg(parakeet_accel)");
+    println!("cargo:rerun-if-env-changed=MEETILY_QNN_TYPECHECK");
+
+    let env = |name: &str| std::env::var(name).unwrap_or_default();
+    let windows = env("CARGO_CFG_TARGET_OS") == "windows";
+    let openvino = windows && std::env::var_os("CARGO_FEATURE_OPENVINO").is_some();
+    let qnn_feature = windows && std::env::var_os("CARGO_FEATURE_QNN").is_some();
+    let qnn = (qnn_feature && env("CARGO_CFG_TARGET_ARCH") == "aarch64")
+        || (windows && env("MEETILY_QNN_TYPECHECK") == "1");
+
+    if openvino && qnn {
+        panic!("The `openvino` and `qnn` features are mutually exclusive");
+    }
+    if openvino {
+        println!("cargo:rustc-cfg=parakeet_openvino");
+    }
+    if qnn {
+        println!("cargo:rustc-cfg=parakeet_qnn");
+    }
+    if openvino || qnn {
+        println!("cargo:rustc-cfg=parakeet_accel");
+    }
 }
 
 /// Detects GPU acceleration capabilities and provides build guidance

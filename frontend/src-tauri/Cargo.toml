@@ -54,6 +54,7 @@ openmp = ["whisper-rs/openmp"]     # OpenMP parallel processing
 
 # Parakeet acceleration
 openvino = []                      # Windows: bundle ONNX Runtime + OpenVINO EP, run the Parakeet encoder on Intel NPU/GPU
+qnn = []                           # Windows ARM64 (aarch64-pc-windows-msvc): bundle ONNX Runtime + QNN EP, run the Parakeet encoder on the Snapdragon Hexagon NPU
 
 [build-dependencies]
 tauri-build = { version = "2.3.0", features = [] }

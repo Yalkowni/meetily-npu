@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-#[cfg(all(windows, feature = "openvino"))]
-use super::openvino::{self as ov, AccelDevice};
-#[cfg(all(windows, feature = "openvino"))]
+#[cfg(parakeet_accel)]
+use super::accel::{self, AccelDevice};
+#[cfg(parakeet_accel)]
 use std::path::PathBuf;
 
 pub type DecoderState = (Array3<f32>, Array3<f32>);
@@ -47,7 +47,7 @@ pub enum EncoderDevice {
     Gpu,
 }
 
-#[cfg(all(windows, feature = "openvino"))]
+#[cfg(parakeet_accel)]
 impl From<AccelDevice> for EncoderDevice {
     fn from(device: AccelDevice) -> Self {
         match device {
@@ -56,11 +56,6 @@ impl From<AccelDevice> for EncoderDevice {
         }
     }
 }
-
-/// Compiled NPU/GPU encoders live inside the model directory so deleting the model
-/// removes them too.
-#[cfg(all(windows, feature = "openvino"))]
-const OPENVINO_CACHE_DIR: &str = "openvino-cache";
 
 #[derive(Debug, Clone)]
 pub struct TimestampedResult {
@@ -92,13 +87,13 @@ pub struct ParakeetModel {
     encoder_device: EncoderDevice,
     /// CPU encoder for segments longer than the accelerator's static window; created on
     /// first use when `encoder` runs on an accelerator.
-    #[cfg(all(windows, feature = "openvino"))]
+    #[cfg(parakeet_accel)]
     long_input_encoder: Option<Session>,
     /// Why the encoder is on CPU although an accelerator was requested.
     fallback_reason: Option<String>,
-    #[cfg(all(windows, feature = "openvino"))]
+    #[cfg(parakeet_accel)]
     model_dir: PathBuf,
-    #[cfg(all(windows, feature = "openvino"))]
+    #[cfg(parakeet_accel)]
     quantized: bool,
     decoder_joint: Session,
     preprocessor: Session,
@@ -142,12 +137,12 @@ impl ParakeetModel {
         Ok(Self {
             encoder,
             encoder_device,
-            #[cfg(all(windows, feature = "openvino"))]
+            #[cfg(parakeet_accel)]
             long_input_encoder: None,
             fallback_reason,
-            #[cfg(all(windows, feature = "openvino"))]
+            #[cfg(parakeet_accel)]
             model_dir: model_dir.as_ref().to_path_buf(),
-            #[cfg(all(windows, feature = "openvino"))]
+            #[cfg(parakeet_accel)]
             quantized,
             decoder_joint,
             preprocessor,
@@ -165,33 +160,46 @@ impl ParakeetModel {
         self.fallback_reason.as_deref()
     }
 
-    /// Pick the encoder device: NPU, then GPU, then CPU. Never fails because of an
-    /// accelerator; only a CPU session failure is an error.
-    #[cfg_attr(not(all(windows, feature = "openvino")), allow(unused_variables))]
+    /// Pick the encoder device: the backend's accelerators in order (Intel: NPU, then GPU;
+    /// Snapdragon: NPU), then CPU. Never fails because of an accelerator; only a CPU
+    /// session failure is an error.
+    #[cfg_attr(not(parakeet_accel), allow(unused_variables))]
     fn init_encoder(
         model_dir: &Path,
         quantized: bool,
         preference: DevicePreference,
     ) -> Result<(Session, EncoderDevice, Option<String>), ParakeetError> {
-        #[cfg(all(windows, feature = "openvino"))]
+        #[cfg(parakeet_accel)]
         if preference != DevicePreference::Cpu {
             crate::ensure_onnx_runtime_available()
                 .map_err(|error| ParakeetError::RuntimeUnavailable(error.to_string()))?;
-            match ov::find_encoder(model_dir) {
+            let hardware = accel::hardware_check();
+            match accel::find_encoder(model_dir) {
                 None if preference == DevicePreference::Auto => {}
                 None => {
+                    #[cfg(parakeet_openvino)]
                     let reason = "this model has no FP16/FP32 encoder for the NPU; \
-                                  download the Intel NPU model"
-                        .to_string();
+                                  download the Intel NPU model";
+                    #[cfg(parakeet_qnn)]
+                    let reason = "this model has no FP16/FP32 encoder for the NPU; \
+                                  download the NPU model";
+                    // On a chip that must not try the NPU, say so rather than blame the model.
+                    let reason = hardware.err().unwrap_or_else(|| reason.to_string());
+                    log::warn!("Parakeet encoder falling back to CPU: {}", reason);
+                    let session = Self::init_cpu_encoder(model_dir, quantized)?;
+                    return Ok((session, EncoderDevice::Cpu, Some(reason)));
+                }
+                Some(_) if hardware.is_err() => {
+                    let reason = hardware.err().unwrap_or_default();
                     log::warn!("Parakeet encoder falling back to CPU: {}", reason);
                     let session = Self::init_cpu_encoder(model_dir, quantized)?;
                     return Ok((session, EncoderDevice::Cpu, Some(reason)));
                 }
                 Some(encoder_path) => {
-                    let cache_dir = model_dir.join(OPENVINO_CACHE_DIR);
+                    let cache_dir = accel::cache_dir(model_dir);
                     let mut failures = Vec::new();
-                    for device in [AccelDevice::Npu, AccelDevice::Gpu] {
-                        match ov::create_encoder_session(device, &encoder_path, &cache_dir) {
+                    for &device in accel::devices() {
+                        match accel::create_encoder_session(device, &encoder_path, &cache_dir) {
                             Ok(session) => {
                                 log::info!("Parakeet encoder running on {:?}", device);
                                 return Ok((session, device.into(), None));
@@ -227,7 +235,7 @@ impl ParakeetModel {
     }
 
     /// Switch the encoder to CPU after the accelerator failed at run time.
-    #[cfg(all(windows, feature = "openvino"))]
+    #[cfg(parakeet_accel)]
     fn fall_back_to_cpu(&mut self, reason: String) -> Result<(), ParakeetError> {
         log::error!(
             "Parakeet encoder on {:?} failed, switching to CPU: {}",
@@ -375,9 +383,9 @@ impl ParakeetModel {
         audio_signal: &ArrayViewD<f32>,
         length: &ArrayViewD<i64>,
     ) -> Result<(ArrayD<f32>, ArrayD<i64>), ParakeetError> {
-        #[cfg(all(windows, feature = "openvino"))]
+        #[cfg(parakeet_accel)]
         if self.encoder_device != EncoderDevice::Cpu {
-            if audio_signal.shape().get(2).copied().unwrap_or(0) <= ov::WINDOW_FRAMES {
+            if audio_signal.shape().get(2).copied().unwrap_or(0) <= accel::WINDOW_FRAMES {
                 match self.encode_padded(audio_signal, length) {
                     Ok(result) => return Ok(result),
                     Err(error) => self.fall_back_to_cpu(error.to_string())?,
@@ -386,7 +394,7 @@ impl ParakeetModel {
                 log::debug!(
                     "Parakeet segment of {} frames exceeds the {} window; encoding on CPU",
                     audio_signal.shape()[2],
-                    ov::WINDOW_FRAMES
+                    accel::WINDOW_FRAMES
                 );
             }
         }
@@ -395,7 +403,7 @@ impl ParakeetModel {
             "audio_signal" => TensorRef::from_array_view(audio_signal.view())?,
             "length" => TensorRef::from_array_view(length.view())?,
         ];
-        #[cfg(all(windows, feature = "openvino"))]
+        #[cfg(parakeet_accel)]
         let encoder = if self.encoder_device == EncoderDevice::Cpu {
             &mut self.encoder
         } else {
@@ -404,7 +412,7 @@ impl ParakeetModel {
             }
             self.long_input_encoder.as_mut().expect("CPU encoder was just created")
         };
-        #[cfg(not(all(windows, feature = "openvino")))]
+        #[cfg(not(parakeet_accel))]
         let encoder = &mut self.encoder;
         let outputs = encoder.run(inputs)?;
 
@@ -425,7 +433,7 @@ impl ParakeetModel {
     /// Run the static-shape accelerator encoder on one window: the features are zero-padded
     /// to `WINDOW_FRAMES` and the true `length` is passed so the encoder masks the padding.
     /// The output is cut back to the true encoded length, giving the CPU path's layout.
-    #[cfg(all(windows, feature = "openvino"))]
+    #[cfg(parakeet_accel)]
     fn encode_padded(
         &mut self,
         audio_signal: &ArrayViewD<f32>,
@@ -433,7 +441,7 @@ impl ParakeetModel {
     ) -> Result<(ArrayD<f32>, ArrayD<i64>), ParakeetError> {
         let features = audio_signal.view().into_dimensionality::<ndarray::Ix3>()?;
         let frames = features.shape()[2];
-        let mut window = Array3::<f32>::zeros((1, features.shape()[1], ov::WINDOW_FRAMES));
+        let mut window = Array3::<f32>::zeros((1, features.shape()[1], accel::WINDOW_FRAMES));
         window
             .slice_mut(ndarray::s![.., .., ..frames])
             .assign(&features);
@@ -726,12 +734,13 @@ impl ParakeetModel {
 /// $env:PARAKEET_MODEL_DIR="...\parakeet-tdt-0.6b-v3-npu"; $env:PARAKEET_AUDIO="clip.wav"
 /// $env:PARAKEET_DEVICE="npu"   # or "cpu" / "auto"
 /// cargo test --release --features openvino parakeet_device_benchmark -- --ignored --nocapture
+/// # Snapdragon (ARM64): --features qnn instead of --features openvino
 /// ```
 ///
 /// Audio is split with the import path's VAD settings, then each segment is transcribed
 /// like the app does. `PARAKEET_ORT_DLL` overrides the runtime (e.g. a copy with the NPU
 /// plugin removed, to exercise the fallback).
-#[cfg(all(test, windows, feature = "openvino"))]
+#[cfg(all(test, parakeet_accel))]
 mod device_benchmark {
     use super::*;
     use std::time::{Duration, Instant};
@@ -774,6 +783,10 @@ mod device_benchmark {
         let runtime = std::env::var("PARAKEET_ORT_DLL").unwrap_or_else(|_| {
             concat!(env!("CARGO_MANIFEST_DIR"), "\\binaries\\onnxruntime\\onnxruntime.dll").to_string()
         });
+        #[cfg(parakeet_qnn)]
+        if let Some(dir) = Path::new(&runtime).parent() {
+            super::super::qnn::set_runtime_dir(dir.to_path_buf());
+        }
         ort::init_from(runtime).with_telemetry(false).commit().expect("load ONNX Runtime");
 
         let samples = crate::audio::decoder::decode_audio_file(Path::new(&audio))
@@ -793,7 +806,7 @@ mod device_benchmark {
         }
         let over_window = segments
             .iter()
-            .filter(|s| s.samples.len() / 160 + 1 > ov::WINDOW_FRAMES)
+            .filter(|s| s.samples.len() / 160 + 1 > accel::WINDOW_FRAMES)
             .count();
 
         let started = Instant::now();
@@ -842,7 +855,7 @@ mod device_benchmark {
 
 /// Encoder output frames for `frames` mel frames: Parakeet's subsampling is three stride-2
 /// convolutions (kernel 3, padding 1), each mapping L to floor((L - 1) / 2) + 1.
-#[cfg_attr(not(all(target_os = "windows", feature = "openvino")), allow(dead_code))]
+#[cfg_attr(not(parakeet_accel), allow(dead_code))]
 pub(crate) fn subsampled_length(frames: i64) -> i64 {
     if frames <= 0 {
         return 0;

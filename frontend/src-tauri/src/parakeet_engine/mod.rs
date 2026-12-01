@@ -16,13 +16,21 @@
 //! - `parakeet_engine`: Main engine implementation
 //! - `model`: ONNX model wrapper and inference logic
 //! - `commands`: Tauri command interface for frontend integration
-//! - `openvino`: Intel NPU/GPU encoder via the OpenVINO execution provider (Windows, `openvino` feature)
+//! - `accel`: accelerated (NPU/GPU) encoder, shared by the backends below
+//! - `openvino`: Intel NPU/GPU backend via the OpenVINO execution provider (x64 Windows, `openvino` feature)
+//! - `qnn`: Qualcomm Hexagon NPU backend via the QNN execution provider (ARM64 Windows, `qnn` feature)
+//!
+//! `parakeet_openvino`, `parakeet_qnn` and `parakeet_accel` (either) are cfgs set by build.rs.
 
 pub mod parakeet_engine;
 pub mod model;
 pub mod commands;
-#[cfg(all(windows, feature = "openvino"))]
+#[cfg(parakeet_accel)]
+pub mod accel;
+#[cfg(parakeet_openvino)]
 pub mod openvino;
+#[cfg(parakeet_qnn)]
+pub mod qnn;
 
 pub use parakeet_engine::{ParakeetEngine, ParakeetEngineError, QuantizationType, ModelInfo, ModelStatus, DownloadProgress};
 pub use model::{DevicePreference, EncoderDevice, ParakeetModel, ParakeetError, TimestampedResult};
