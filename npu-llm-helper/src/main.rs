@@ -169,12 +169,16 @@ fn unpack_tar(path: &Path, dir: &Path) -> Result<()> {
     for entry in archive.entries()? {
         let mut entry = entry?;
         let name = entry.path()?.into_owned();
-        // Model files only: refuse anything that could escape the folder.
-        let file_name = name.file_name().ok_or_else(|| anyhow!("bad archive entry {:?}", name))?;
-        if name.components().count() != 1 {
+        // Model files and subfolders (AMD's models have `cache/`) only: refuse links and any path
+        // that could leave the folder (`unpack_in` also rejects `..` and absolute paths).
+        let safe = name.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        let kind = entry.header().entry_type();
+        if !safe || !(kind.is_file() || kind.is_dir()) {
             bail!("unexpected archive entry {:?}", name);
         }
-        entry.unpack(dir.join(file_name))?;
+        if !entry.unpack_in(dir)? {
+            bail!("unexpected archive entry {:?}", name);
+        }
     }
     Ok(())
 }
@@ -330,6 +334,44 @@ mod tests {
         assert_eq!(clean_answer("```\n# Summary\n```"), "# Summary");
         assert_eq!(clean_answer("# Summary\n```js\nx\n```"), "# Summary\n```js\nx\n```");
         assert_eq!(clean_answer("<think>\n</think>\n\n  plain  "), "plain");
+    }
+
+    fn tar_with(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, data) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_entry_type(tar::EntryType::Regular);
+            // set_path refuses "..", so write the raw name to test what a hostile archive holds.
+            let bytes = name.as_bytes();
+            header.as_old_mut().name[..bytes.len()].copy_from_slice(bytes);
+            header.set_cksum();
+            builder.append(&header, *data).unwrap();
+        }
+        builder.into_inner().unwrap()
+    }
+
+    #[test]
+    fn unpacks_subfolders_and_refuses_escapes() {
+        let root = std::env::temp_dir().join(format!("npu-llm-tar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let good = root.join("good.tar");
+        std::fs::write(&good, tar_with(&[("genai_config.json", b"{}"), ("cache/txn_bins.zip", b"x")])).unwrap();
+        let out = root.join("good");
+        std::fs::create_dir_all(&out).unwrap();
+        unpack_tar(&good, &out).unwrap();
+        assert!(out.join("cache").join("txn_bins.zip").exists());
+        assert_eq!(model_kind(&out), Some(ModelKind::Oga));
+
+        let bad = root.join("bad.tar");
+        std::fs::write(&bad, tar_with(&[("../escaped.txt", b"x")])).unwrap();
+        let out = root.join("bad");
+        std::fs::create_dir_all(&out).unwrap();
+        assert!(unpack_tar(&bad, &out).is_err());
+        assert!(!root.join("escaped.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
