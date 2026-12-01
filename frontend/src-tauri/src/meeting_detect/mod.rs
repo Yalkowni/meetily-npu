@@ -234,6 +234,10 @@ pub mod detector {
         let Some(meeting) = meeting else { return };
         match action {
             "record" => start_recording(app, meeting),
+            "record_screen" => {
+                crate::screen_record::commands::request_for_next_recording();
+                start_recording(app, meeting);
+            }
             _ => {
                 log::info!("Meeting detection: user declined recording {}", meeting.name);
                 with_state(|s| s.dismissed.push(meeting.id));

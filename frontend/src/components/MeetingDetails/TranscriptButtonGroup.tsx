@@ -1,9 +1,11 @@
 "use client";
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
-import { Copy, FolderOpen, RefreshCw } from 'lucide-react';
+import { Copy, FolderOpen, RefreshCw, Video } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { RetranscribeDialog } from './RetranscribeDialog';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -29,6 +31,16 @@ export function TranscriptButtonGroup({
 }: TranscriptButtonGroupProps) {
   const { betaFeatures } = useConfig();
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
+  const [screenVideo, setScreenVideo] = useState<string | null>(null);
+
+  // Show a "Video" button when this meeting has a screen recording.
+  useEffect(() => {
+    setScreenVideo(null);
+    if (!meetingFolderPath) return;
+    invoke<string | null>('screen_recording_find', { folder: meetingFolderPath })
+      .then(setScreenVideo)
+      .catch(() => setScreenVideo(null));
+  }, [meetingFolderPath]);
 
   const handleRetranscribeComplete = useCallback(async () => {
     // Refetch transcripts to show the updated data
@@ -68,6 +80,23 @@ export function TranscriptButtonGroup({
           <FolderOpen className="@[22rem]:mr-2" size={18} />
           <span className="hidden @[22rem]:inline">Recording</span>
         </Button>
+
+        {screenVideo && meetingFolderPath && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="px-2 @[22rem]:px-4"
+            onClick={() => {
+              invoke('screen_recording_open', { folder: meetingFolderPath }).catch(err =>
+                toast.error('Could not open the screen recording', { description: String(err) })
+              );
+            }}
+            title="Play the screen recording (with audio)"
+          >
+            <Video className="@[22rem]:mr-2" size={18} />
+            <span className="hidden @[22rem]:inline">Video</span>
+          </Button>
+        )}
 
         {betaFeatures.importAndRetranscribe && meetingId && meetingFolderPath && (
           <Button

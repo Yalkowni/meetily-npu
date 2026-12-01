@@ -12,6 +12,7 @@ import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { DictationSettings } from '@/components/DictationSettings';
 import { MeetingDetectionSettings } from '@/components/MeetingDetectionSettings';
+import { ScreenRecordingSettings } from '@/components/ScreenRecordingSettings';
 import { useConfig } from '@/contexts/ConfigContext';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 
@@ -118,6 +119,7 @@ export default function SettingsPage() {
             <TabsContent value="recording">
               <RecordingSettings />
               <MeetingDetectionSettings />
+              <ScreenRecordingSettings />
             </TabsContent>
             <TabsContent value="Transcriptionmodels">
               <TranscriptSettings

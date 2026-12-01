@@ -15,9 +15,9 @@ pub fn current_settings() -> DetectionSettings {
     SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
 }
 
-/// Whether the prompt can offer "Record with screen" (set by the screen recorder when present).
+/// Whether the prompt can offer "Record + screen".
 pub fn screen_recording_available() -> bool {
-    false
+    crate::screen_record::commands::available()
 }
 
 #[derive(Debug, Clone, Serialize)]
