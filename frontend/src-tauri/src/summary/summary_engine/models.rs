@@ -217,8 +217,13 @@ pub fn get_available_models() -> Vec<ModelDef> {
             description: "Fastest model. Runs on any hardware with ~1GB RAM. Good for quick summaries.".to_string(),
         },
     ];
+    // x64 serves Intel and AMD laptops: offer the NPU model for this machine's NPU.
     #[cfg(all(windows, feature = "openvino"))]
-    models.push(npu_summary_model());
+    if crate::npu_platform::npu_vendor() == crate::npu_platform::NpuVendor::Amd {
+        models.push(amd_npu_summary_model());
+    } else {
+        models.push(npu_summary_model());
+    }
     // Qualcomm compiles its NPU bundles per chip generation; offer the one for this machine.
     #[cfg(all(windows, feature = "qnn"))]
     if let Some(model) = qnn_summary_model() {
@@ -231,11 +236,13 @@ pub fn get_available_models() -> Vec<ModelDef> {
 pub const NPU_MODEL_SUFFIX: &str = ".ovnpu.tar";
 /// File suffix of Snapdragon NPU models (Qualcomm AI Hub's GenieX/QAIRT bundle zip).
 pub const QNN_MODEL_SUFFIX: &str = ".qnnnpu.zip";
+/// File suffix of AMD Ryzen AI NPU models (an uncompressed tar of an ONNX Runtime GenAI folder).
+pub const AMD_NPU_MODEL_SUFFIX: &str = ".rainpu.tar";
 
 /// NPU models are run by `npu-llm-helper` instead of `llama-helper`.
 pub fn is_npu_model_file(path: &std::path::Path) -> bool {
     let name = path.to_string_lossy();
-    name.ends_with(NPU_MODEL_SUFFIX) || name.ends_with(QNN_MODEL_SUFFIX)
+    name.ends_with(NPU_MODEL_SUFFIX) || name.ends_with(QNN_MODEL_SUFFIX) || name.ends_with(AMD_NPU_MODEL_SUFFIX)
 }
 
 /// Qualcomm AI Hub's published Qwen3-1.7B bundles (Apache-2.0, w4a16, QAIRT 2.51, 4096-token
@@ -303,6 +310,36 @@ fn npu_summary_model() -> ModelDef {
         layer_count: 28,
         sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
         description: "Runs on the Intel NPU: summarizes a meeting in seconds while the CPU stays idle. Intel Core Ultra only.".to_string(),
+    }
+}
+
+/// Where the AMD NPU model is published (the fork's GitHub release, repackaged unchanged from
+/// `amd/Qwen3-1.7B_rai_1.9.0_npu`). `MEETILY_AMD_SUMMARY_MODEL_URL` overrides it.
+#[cfg(all(windows, feature = "openvino"))]
+const AMD_SUMMARY_MODEL_URL: &str =
+    "https://github.com/FORK_OWNER/meetily/releases/download/npu-summary-model-v1/qwen3-1.7b-ryzenai-1.9.rainpu.tar";
+
+/// Qwen3 1.7B for the AMD Ryzen AI NPU (XDNA 2): AMD's own build (AWQ UINT4 weights, BFP16
+/// activations, NPU-only), run by ONNX Runtime GenAI from AMD Ryzen AI Software 1.9, which the
+/// user installs from AMD.
+///
+/// EXPERIMENTAL AND UNTESTED ON AMD HARDWARE: written without access to a Ryzen AI laptop. The
+/// helper's code path was run only with the CPU build of ONNX Runtime GenAI. The context size is
+/// conservative: AMD's config prefills in chunks of up to 4096 tokens and lists 4096 as the
+/// maximum prompt for recent releases.
+#[cfg(all(windows, feature = "openvino"))]
+fn amd_npu_summary_model() -> ModelDef {
+    ModelDef {
+        name: "qwen3:1.7b-ryzenai".to_string(),
+        display_name: "Qwen3 1.7B on AMD NPU (Experimental)".to_string(),
+        gguf_file: format!("qwen3-1.7b-ryzenai-1.9{}", AMD_NPU_MODEL_SUFFIX),
+        template: "qwen3.5_nonthinking".to_string(),
+        download_url: std::env::var("MEETILY_AMD_SUMMARY_MODEL_URL").unwrap_or_else(|_| AMD_SUMMARY_MODEL_URL.to_string()),
+        size_mb: 2537,
+        context_size: 3072,
+        layer_count: 28,
+        sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
+        description: "Experimental, untested on AMD hardware: runs on the AMD Ryzen AI NPU (Ryzen AI 300 / Max). Requires AMD Ryzen AI Software 1.9 from AMD.".to_string(),
     }
 }
 

@@ -4,14 +4,21 @@
 //! one JSON response per line on stdout), so the summary engine treats both alike. The backend
 //! depends on the processor the helper is built for:
 //!
-//! - x86_64 (Intel Core Ultra): OpenVINO GenAI, see `openvino.rs`.
+//! - x86_64, Intel Core Ultra: OpenVINO GenAI, see `openvino.rs`.
+//! - x86_64, AMD Ryzen AI: ONNX Runtime GenAI with AMD's NPU runtime, see `oga.rs`
+//!   (EXPERIMENTAL, NOT TESTED ON AMD HARDWARE).
 //! - aarch64 (Snapdragon X): Qualcomm GenieX with its QAIRT plugin, see `geniex.rs`.
+//!
+//! On x86_64 the runtime is chosen by the model's format (an OpenVINO IR folder or an ONNX Runtime
+//! GenAI folder); Meetily only offers the model that matches the laptop's NPU.
 //!
 //! Runtimes are loaded from the folder this executable lives in (`npu-llm\` in an install).
 //! Models arrive as one archive (Meetily's downloader handles single files): a tar for Intel,
 //! Qualcomm's own zip for Snapdragon. They are unpacked next to it on first use. Meetily formats
 //! prompts itself; the helper passes them through unchanged.
 
+#[cfg(not(target_arch = "aarch64"))]
+mod oga;
 #[cfg(not(target_arch = "aarch64"))]
 mod openvino;
 #[cfg(target_arch = "aarch64")]
@@ -61,17 +68,36 @@ pub trait Backend {
 }
 
 #[cfg(not(target_arch = "aarch64"))]
-const MAX_RESPONSE: u32 = openvino::MAX_RESPONSE;
+const MAX_RESPONSE: u32 = if openvino::MAX_RESPONSE < oga::MAX_RESPONSE { openvino::MAX_RESPONSE } else { oga::MAX_RESPONSE };
 #[cfg(target_arch = "aarch64")]
 const MAX_RESPONSE: u32 = geniex::MAX_RESPONSE;
 
 /// Archive suffixes Meetily uses for NPU models; the unpacked folder drops them.
-const MODEL_SUFFIXES: &[&str] = &[".ovnpu.tar", ".qnnnpu.zip", ".qnnnpu.tar", ".tar", ".zip"];
-/// A file whose presence identifies a complete unpacked model.
-#[cfg(not(target_arch = "aarch64"))]
-const MODEL_MARKER_FILE: &str = "openvino_model.xml";
-#[cfg(target_arch = "aarch64")]
-const MODEL_MARKER_FILE: &str = "genie_config.json";
+const MODEL_SUFFIXES: &[&str] = &[".ovnpu.tar", ".qnnnpu.zip", ".qnnnpu.tar", ".rainpu.tar", ".rainpu.zip", ".tar", ".zip"];
+
+/// Model formats, identified by a file in the unpacked folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelKind {
+    #[cfg(not(target_arch = "aarch64"))]
+    OpenVino,
+    #[cfg(not(target_arch = "aarch64"))]
+    Oga,
+    #[cfg(target_arch = "aarch64")]
+    GenieX,
+}
+
+const MODEL_KINDS: &[(&str, ModelKind)] = &[
+    #[cfg(not(target_arch = "aarch64"))]
+    ("openvino_model.xml", ModelKind::OpenVino),
+    #[cfg(not(target_arch = "aarch64"))]
+    ("genai_config.json", ModelKind::Oga),
+    #[cfg(target_arch = "aarch64")]
+    ("genie_config.json", ModelKind::GenieX),
+];
+
+fn model_kind(dir: &Path) -> Option<ModelKind> {
+    MODEL_KINDS.iter().find(|(marker, _)| dir.join(marker).exists()).map(|(_, kind)| *kind)
+}
 
 #[cfg(windows)]
 pub fn load_library(path: &Path) -> Result<Library> {
@@ -90,15 +116,15 @@ pub fn load_library(path: &Path) -> Result<Library> {
     unsafe { Library::new(path).with_context(|| format!("loading {}", path.display())) }
 }
 
-fn load_backend(dir: &Path) -> Result<Box<dyn Backend>> {
-    #[cfg(not(target_arch = "aarch64"))]
-    {
-        Ok(Box::new(openvino::OpenVino::load(dir)?))
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        Ok(Box::new(geniex::GenieX::load(dir)?))
-    }
+fn load_backend(dir: &Path, kind: ModelKind) -> Result<Box<dyn Backend>> {
+    Ok(match kind {
+        #[cfg(not(target_arch = "aarch64"))]
+        ModelKind::OpenVino => Box::new(openvino::OpenVino::load(dir)?),
+        #[cfg(not(target_arch = "aarch64"))]
+        ModelKind::Oga => Box::new(oga::Oga::load(dir)?),
+        #[cfg(target_arch = "aarch64")]
+        ModelKind::GenieX => Box::new(geniex::GenieX::load(dir)?),
+    })
 }
 
 /// Unpack the downloaded model tar once into a folder next to it. A marker records which archive
@@ -127,7 +153,7 @@ fn model_dir(path: &Path) -> Result<PathBuf> {
     } else {
         unpack_tar(path, &dir)?;
     }
-    if !dir.join(MODEL_MARKER_FILE).exists() {
+    if model_kind(&dir).is_none() {
         bail!("archive {} does not contain a model for this processor", path.display());
     }
     std::fs::write(&marker, expected)?;
@@ -211,13 +237,8 @@ fn failure(message: String) -> Response {
 
 fn main() -> Result<()> {
     eprintln!("npu-llm-helper starting");
-    let mut backend = match runtime_dir().and_then(|dir| load_backend(&dir)) {
-        Ok(backend) => Some(backend),
-        Err(error) => {
-            eprintln!("npu-llm-helper: NPU LLM runtime unavailable: {:#}", error);
-            None
-        }
-    };
+    // Runtimes load with the first model of their format, so a machine only loads its own.
+    let mut backend: Option<(ModelKind, Box<dyn Backend>)> = None;
     let mut loaded: Option<(PathBuf, String)> = None;
 
     let stdin = io::stdin();
@@ -234,10 +255,6 @@ fn main() -> Result<()> {
                 break;
             }
             Ok(Request::Generate { prompt, max_tokens, model_path, .. }) => {
-                let Some(backend) = backend.as_mut() else {
-                    send(&failure("The NPU LLM runtime is missing from this installation".into()))?;
-                    continue;
-                };
                 if let Some(path) = model_path.map(PathBuf::from) {
                     let dir = match model_dir(&path) {
                         Ok(dir) => dir,
@@ -248,7 +265,23 @@ fn main() -> Result<()> {
                     };
                     if loaded.as_ref().map_or(true, |(current, _)| *current != dir) {
                         loaded = None;
-                        match backend.load_model(&dir) {
+                        let Some(kind) = model_kind(&dir) else {
+                            send(&failure(format!("{} is not a model this helper can run", dir.display())))?;
+                            continue;
+                        };
+                        if backend.as_ref().map_or(true, |(current, _)| *current != kind) {
+                            backend = None;
+                            match runtime_dir().and_then(|runtime| load_backend(&runtime, kind)) {
+                                Ok(runtime) => backend = Some((kind, runtime)),
+                                Err(error) => {
+                                    eprintln!("npu-llm-helper: NPU LLM runtime unavailable: {:#}", error);
+                                    send(&failure(format!("The NPU LLM runtime is missing from this installation: {:#}", error)))?;
+                                    continue;
+                                }
+                            }
+                        }
+                        let (_, runtime) = backend.as_mut().expect("loaded above");
+                        match runtime.load_model(&dir) {
                             Ok(device) => loaded = Some((dir, device)),
                             Err(error) => {
                                 send(&failure(format!("Failed to load model: {:#}", error)))?;
@@ -257,13 +290,13 @@ fn main() -> Result<()> {
                         }
                     }
                 }
-                let Some((_, device)) = loaded.as_ref() else {
+                let (Some((_, device)), Some((_, runtime))) = (loaded.as_ref(), backend.as_mut()) else {
                     send(&failure("No model loaded".into()))?;
                     continue;
                 };
                 let started = Instant::now();
                 let max_tokens = max_tokens.unwrap_or(1024).clamp(1, MAX_RESPONSE as i32) as usize;
-                match backend.generate(&prompt, max_tokens) {
+                match runtime.generate(&prompt, max_tokens) {
                     Ok(raw) => {
                         let text = clean_answer(&raw);
                         eprintln!("npu-llm-helper: {} generated {} chars in {:.1} s", device, text.len(), started.elapsed().as_secs_f64());

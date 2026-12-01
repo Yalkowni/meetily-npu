@@ -46,6 +46,7 @@ pub mod diarization;
 pub mod dictation;
 pub mod meeting_detect;
 pub mod meeting_intel;
+pub mod npu_platform;
 pub mod screen_record;
 pub mod doodle;
 pub mod notifications;
