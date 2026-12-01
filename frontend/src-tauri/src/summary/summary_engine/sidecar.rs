@@ -259,6 +259,24 @@ impl SidecarManager {
         ))
     }
 
+    /// Path to ov-llm-helper (NPU summary helper): next to its OpenVINO GenAI runtime in the
+    /// `ov-genai` resource folder, or in `binaries/ov-genai` when running from the source tree.
+    #[cfg(not(unix))]
+    fn resolve_ov_helper_binary() -> Result<PathBuf> {
+        if let Ok(path) = std::env::var("MEETILY_OV_LLM_HELPER") {
+            return Ok(PathBuf::from(path));
+        }
+        let mut candidates = Vec::new();
+        if let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+            candidates.push(exe_dir.join("ov-genai").join("ov-llm-helper.exe"));
+        }
+        candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries").join("ov-genai").join("ov-llm-helper.exe"));
+        candidates
+            .into_iter()
+            .find(|p| p.exists())
+            .ok_or_else(|| anyhow!("NPU summary helper (ov-genai/ov-llm-helper.exe) not found; this build does not include NPU summaries"))
+    }
+
     /// Ensure sidecar is running, spawn if needed
     pub async fn ensure_running(&self, model_path: PathBuf) -> Result<()> {
         // Check if already running with correct model
@@ -286,8 +304,17 @@ impl SidecarManager {
         #[cfg(unix)]
         let mut command = tokio::process::Command::new("nice");
         
+        // NPU models (OpenVINO IR) run in ov-llm-helper, which speaks the same protocol.
         #[cfg(not(unix))]
-        let mut command = tokio::process::Command::new(&self.helper_binary_path);
+        let helper = if models::is_npu_model_file(&model_path) {
+            Self::resolve_ov_helper_binary()?
+        } else {
+            self.helper_binary_path.clone()
+        };
+        #[cfg(not(unix))]
+        log::info!("Helper: {}", helper.display());
+        #[cfg(not(unix))]
+        let mut command = tokio::process::Command::new(&helper);
 
         #[cfg(unix)]
         command.arg("-n").arg("10").arg(&self.helper_binary_path);

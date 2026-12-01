@@ -772,9 +772,20 @@ impl ModelManager {
     /// Validate that a file is a valid GGUF model
     async fn validate_gguf_file(&self, path: &PathBuf) -> Result<()> {
         let mut file = fs::File::open(path).await?;
+        use tokio::io::AsyncReadExt;
+
+        // NPU models are an uncompressed tar of an OpenVINO IR folder ("ustar" at offset 257).
+        if super::models::is_npu_model_file(path) {
+            let mut header = [0u8; 263];
+            file.read_exact(&mut header).await?;
+            return if &header[257..262] == b"ustar" {
+                Ok(())
+            } else {
+                Err(anyhow!("Invalid NPU model file: not a tar archive"))
+            };
+        }
 
         // Read first 4 bytes to check for GGUF magic number
-        use tokio::io::AsyncReadExt;
         let mut magic = [0u8; 4];
         file.read_exact(&mut magic).await?;
 

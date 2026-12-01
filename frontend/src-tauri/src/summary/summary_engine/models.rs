@@ -162,7 +162,8 @@ pub struct ModelDef {
 /// Get all available built-in AI models
 /// Add new models here - the system will automatically detect and manage them
 pub fn get_available_models() -> Vec<ModelDef> {
-    vec![
+    #[allow(unused_mut)]
+    let mut models = vec![
         // Qwen 3.5 2B - Balanced tier
         ModelDef {
             name: "qwen3.5:2b".to_string(),
@@ -215,7 +216,46 @@ pub fn get_available_models() -> Vec<ModelDef> {
             sampling: SamplingParams::gemma3_instruct(vec!["<end_of_turn>".to_string()]),
             description: "Fastest model. Runs on any hardware with ~1GB RAM. Good for quick summaries.".to_string(),
         },
-    ]
+    ];
+    #[cfg(all(windows, feature = "openvino"))]
+    models.push(npu_summary_model());
+    models
+}
+
+/// File suffix of OpenVINO NPU models (an uncompressed tar of an OpenVINO IR folder). These are
+/// run by `ov-llm-helper` instead of `llama-helper`.
+pub const NPU_MODEL_SUFFIX: &str = ".ovnpu.tar";
+
+pub fn is_npu_model_file(path: &std::path::Path) -> bool {
+    path.to_string_lossy().ends_with(NPU_MODEL_SUFFIX)
+}
+
+/// Where the NPU model is published (the fork's GitHub release). `MEETILY_NPU_SUMMARY_MODEL_URL`
+/// overrides it.
+#[cfg(all(windows, feature = "openvino"))]
+const NPU_SUMMARY_MODEL_URL: &str =
+    "https://github.com/FORK_OWNER/meetily/releases/download/npu-summary-model-v1/qwen3-1.7b-npu-int4.ovnpu.tar";
+
+/// Qwen3 1.7B for the Intel NPU: INT4 symmetric, group size 128 (the channel-wise variant the
+/// NPU also accepts loses too much accuracy on a 1.7B model and loops), tokenizer without a chat
+/// template because Meetily formats prompts itself. Summarizes a 7-minute meeting in ~8 s using
+/// ~2 CPU-seconds on a Core Ultra 9 386H; see docs/NPU_ACCELERATION.md.
+#[cfg(all(windows, feature = "openvino"))]
+fn npu_summary_model() -> ModelDef {
+    ModelDef {
+        name: "qwen3:1.7b-npu".to_string(),
+        display_name: "Qwen3 1.7B on NPU (Fast, low power)".to_string(),
+        gguf_file: format!("qwen3-1.7b-npu-int4{}", NPU_MODEL_SUFFIX),
+        // Same ChatML layout with an empty reasoning block as Qwen 3.5 non-thinking.
+        template: "qwen3.5_nonthinking".to_string(),
+        download_url: std::env::var("MEETILY_NPU_SUMMARY_MODEL_URL").unwrap_or_else(|_| NPU_SUMMARY_MODEL_URL.to_string()),
+        size_mb: 1012,
+        // Transcript chunk size; the helper compiles the NPU graph for this plus instructions.
+        context_size: 6144,
+        layer_count: 28,
+        sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
+        description: "Runs on the Intel NPU: summarizes a meeting in seconds while the CPU stays idle. Intel Core Ultra only.".to_string(),
+    }
 }
 
 /// Get a specific model by name

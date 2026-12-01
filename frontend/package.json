@@ -25,8 +25,8 @@
         "tauri:build:coreml": "tauri build -- --features coreml",
         "tauri:build:openblas": "tauri build -- --features openblas",
         "tauri:build:hipblas": "tauri build -- --features hipblas",
-        "tauri:dev:openvino": "tauri dev -- --features openvino",
-        "tauri:build:openvino": "tauri build -- --features openvino",
+        "tauri:dev:openvino": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ov-llm-helper.ps1 && tauri dev -- --features openvino",
+        "tauri:build:openvino": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ov-llm-helper.ps1 && tauri build -- --features openvino",
         "lint": "next lint"
     },
     "dependencies": {

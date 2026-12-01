@@ -12,18 +12,18 @@ use std::os::windows::fs::MetadataExt;
 
 const WINDOWS_X64_TARGET: &str = "x86_64-pc-windows-msvc";
 
-struct Archive {
-    url: &'static str,
-    size: u64,
-    sha256: &'static str,
-    artifacts: &'static [Artifact],
+pub(crate) struct Archive {
+    pub(crate) url: &'static str,
+    pub(crate) size: u64,
+    pub(crate) sha256: &'static str,
+    pub(crate) artifacts: &'static [Artifact],
 }
 
-struct Artifact {
-    archive_path: &'static str,
-    output_name: &'static str,
-    size: u64,
-    sha256: &'static str,
+pub(crate) struct Artifact {
+    pub(crate) archive_path: &'static str,
+    pub(crate) output_name: &'static str,
+    pub(crate) size: u64,
+    pub(crate) sha256: &'static str,
 }
 
 // The GitHub release asset for 1.22.0 is no longer published; the official NuGet package
@@ -288,7 +288,7 @@ pub fn ensure_onnxruntime_runtime() {
     );
 }
 
-fn stage_archive(archive: &Archive, archive_path: &Path, destination: &Path) -> Result<(), String> {
+pub(crate) fn stage_archive(archive: &Archive, archive_path: &Path, destination: &Path) -> Result<(), String> {
     download_archive(archive, archive_path)?;
     verify_file(archive_path, archive.url, archive.size, archive.sha256)?;
 
@@ -438,7 +438,7 @@ fn verify_staged_runtime(destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_file(
+pub(crate) fn verify_file(
     path: &Path,
     name: &str,
     expected_size: u64,
