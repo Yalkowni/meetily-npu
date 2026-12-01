@@ -381,6 +381,15 @@ Thanks for all the contributions. Our community is what makes this project possi
 
 MIT License - Feel free to use this project for your own purposes.
 
+**Third-party runtimes in the Meetily NPU installers:**
+
+- **x64 installer:** Intel OpenVINO and ONNX Runtime (Apache-2.0 / MIT).
+- **ARM64 (Snapdragon) installer:** Qualcomm's QNN/QAIRT libraries, redistributed as part of the
+  app under Qualcomm's "AI Stack License" (included as `Qualcomm-AI-Stack-License.pdf` and attached
+  to each release), plus Qualcomm GenieX (BSD-3).
+- **Models:** downloaded at first use under their own licences. Parakeet is CC-BY-4.0 (NVIDIA);
+  Qwen3 is Apache-2.0; AMD's NPU build of Qwen3 is Apache-2.0/MIT.
+
 ## Acknowledgments
 
 - We borrowed some code from [Whisper.cpp](https://github.com/ggerganov/whisper.cpp).

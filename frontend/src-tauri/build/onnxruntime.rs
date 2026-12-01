@@ -200,6 +200,14 @@ const QNN_RUNTIME: &[Archive] = &[Archive {
     size: 96_584_324,
     sha256: "e4d6eabb9e503d4f3c78494fc9400f02509b2ee315d9f707644a174ece8da17f",
     artifacts: &[
+        // Qualcomm's "AI Stack License" for the QNN libraries, shipped with the app (redistribution
+        // is allowed only as part of an application, with its notices).
+        Artifact {
+            archive_path: "Qualcomm_LICENSE.pdf",
+            output_name: "Qualcomm-AI-Stack-License.pdf",
+            size: 147_577,
+            sha256: "ec1dccfdcba5c6e64126e84199b8362bf4999107bfa567ebe831dbb4c461692b",
+        },
         Artifact {
             archive_path: "runtimes/win-arm64/native/onnxruntime.dll",
             output_name: "onnxruntime.dll",

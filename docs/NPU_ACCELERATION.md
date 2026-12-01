@@ -232,3 +232,47 @@ $env:PARAKEET_MODEL_DIR = "$env:APPDATA\com.meetily.ai\models\parakeet\parakeet-
 $env:PARAKEET_AUDIO = "meeting.wav"; $env:PARAKEET_DEVICE = "npu"; $env:PARAKEET_MODE = "live"
 cargo test --release --features openvino --lib parakeet_device_benchmark -- --ignored --nocapture
 ```
+
+### Windows ARM64 (Snapdragon) installer
+
+Build it on a Windows ARM64 machine, with native ARM64 Rust and Visual Studio 2022 Build Tools.
+The Build Tools need the ARM64 C++ tools, the "C++ Clang tools" component and Node.js. Most of
+the app builds normally. The CPU summary helper (`llama-helper`, llama.cpp) needs extra steps:
+
+1. **Compiler:** llama.cpp refuses MSVC on ARM ("MSVC is not supported for ARM, use clang").
+2. **Build system:** the Visual Studio CMake generator can't combine the ClangCL toolset with the
+   `-Thost=x64` that `cmake-rs` adds. So build it with Ninja and Visual Studio's ARM64 `clang-cl`,
+   inside the ARM64 MSVC environment.
+3. **Exceptions flag:** `clang-cl` needs `/EHsc` for llama.cpp's C++ wrapper.
+4. **No OpenMP:** clang's OpenMP runtime is not part of the MSVC toolchain, so `llama-helper`
+   turns off llama-cpp-2's `openmp` feature on Windows ARM64 (in `llama-helper/Cargo.toml`).
+   llama.cpp uses its own thread pool instead.
+
+```powershell
+$vs = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
+# ARM64 MSVC environment (PATH, INCLUDE, LIB, ...) for this shell
+cmd /c "`"$vs\VC\Auxiliary\Build\vcvarsall.bat`" arm64 && set" | ForEach-Object {
+    if ($_ -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2]) } }
+$env:PATH = "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;$vs\VC\Tools\Llvm\ARM64\bin;$env:PATH"
+$env:CMAKE_GENERATOR = 'Ninja'
+$env:CC_aarch64_pc_windows_msvc  = "$vs\VC\Tools\Llvm\ARM64\bin\clang-cl.exe"
+$env:CXX_aarch64_pc_windows_msvc = "$vs\VC\Tools\Llvm\ARM64\bin\clang-cl.exe"
+$env:CXXFLAGS_aarch64_pc_windows_msvc = '/EHsc'
+$env:CMAKE_DISABLE_FIND_PACKAGE_OpenSSL = 'TRUE'
+cargo build --release -p llama-helper
+Copy-Item target\release\llama-helper.exe frontend\src-tauri\binaries\llama-helper-aarch64-pc-windows-msvc.exe
+```
+
+Then, in a fresh shell (so the variables above don't leak into the app build), from `frontend\`:
+
+```powershell
+pnpm install --frozen-lockfile        # pnpm 9.15.9
+pnpm run tauri:build:qnn              # stages ORT+QNN, GenieX/QAIRT, the NPU summary helper; builds the NSIS installer
+```
+
+If an earlier attempt configured llama.cpp with the Visual Studio generator, delete
+`target\release\build\llama-cpp-sys-2*` first. CMake reuses that cache and fails otherwise.
+
+**Licences:** the ARM64 installer redistributes Qualcomm's QNN/QAIRT libraries as part of the
+app, under Qualcomm's "AI Stack License". The build stages it as
+`Qualcomm-AI-Stack-License.pdf` next to `onnxruntime.dll`. GenieX is BSD-3.
