@@ -602,6 +602,11 @@ pub fn run() {
                 tauri::path::BaseDirectory::Resource,
             ) {
                 Ok(runtime_path) => {
+                    // The QNN EP loads QnnHtp.dll by absolute path from the bundled runtime.
+                    #[cfg(parakeet_qnn)]
+                    if let Some(dir) = runtime_path.parent() {
+                        parakeet_engine::qnn::set_runtime_dir(dir.to_path_buf());
+                    }
                     match catch_onnx_runtime_init(|| {
                         ort::init_from(runtime_path.to_string_lossy().into_owned())
                             .with_telemetry(false)

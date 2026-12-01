@@ -117,9 +117,10 @@ const PARAKEET_V2_ARTIFACTS: &[ArtifactSpec] = &[
     ArtifactSpec { filename: "vocab.txt", exact_bytes: 9_384 },
 ];
 
-/// Intel NPU variant of v3: the NPU needs the FP32 encoder (the int8 encoder's dynamic
+/// NPU variant of v3: the NPU needs the FP32 encoder (the int8 encoder's dynamic
 /// quantization ops do not compile for it); decoder and preprocessor are the int8/CPU ones.
-#[cfg(all(windows, feature = "openvino"))]
+/// The same files serve the Intel (OpenVINO) and Snapdragon (QNN) builds.
+#[cfg(parakeet_accel)]
 const PARAKEET_V3_NPU_ARTIFACTS: &[ArtifactSpec] = &[
     ArtifactSpec { filename: "encoder-model.onnx", exact_bytes: 41_770_866 },
     ArtifactSpec { filename: "encoder-model.onnx.data", exact_bytes: 2_435_420_160 },
@@ -128,7 +129,7 @@ const PARAKEET_V3_NPU_ARTIFACTS: &[ArtifactSpec] = &[
     ArtifactSpec { filename: "vocab.txt", exact_bytes: 93_939 },
 ];
 
-#[cfg(all(windows, feature = "openvino"))]
+#[cfg(parakeet_openvino)]
 const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
     PARAKEET_V3_INT8_SPEC,
     PARAKEET_V2_INT8_SPEC,
@@ -143,7 +144,22 @@ const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
     },
 ];
 
-#[cfg(not(all(windows, feature = "openvino")))]
+#[cfg(parakeet_qnn)]
+const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
+    PARAKEET_V3_INT8_SPEC,
+    PARAKEET_V2_INT8_SPEC,
+    ModelSpec {
+        name: "parakeet-tdt-0.6b-v3-npu",
+        size_mb: 2496,
+        quantization: QuantizationType::FP32,
+        speed: "Ultra Fast on Snapdragon NPU (v3)",
+        description: "Runs on the Snapdragon Hexagon NPU, freeing the CPU; falls back to CPU elsewhere",
+        source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+        artifacts: PARAKEET_V3_NPU_ARTIFACTS,
+    },
+];
+
+#[cfg(not(parakeet_accel))]
 const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[PARAKEET_V3_INT8_SPEC, PARAKEET_V2_INT8_SPEC];
 
 const PARAKEET_V3_INT8_SPEC: ModelSpec = ModelSpec {
@@ -291,7 +307,7 @@ impl From<std::io::Error> for ParakeetEngineError {
 /// Encoder device setting and what the loaded model actually runs on.
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceStatus {
-    /// Whether this build can use the NPU/GPU at all (Windows `openvino` builds).
+    /// Whether this build can use the NPU/GPU at all (Windows `openvino` or ARM64 `qnn` builds).
     pub accelerator_supported: bool,
     pub preference: DevicePreference,
     /// `None` when no model is loaded.
@@ -581,7 +597,7 @@ impl ParakeetEngine {
     pub async fn device_status(&self) -> DeviceStatus {
         let model = self.current_model.read().await;
         DeviceStatus {
-            accelerator_supported: cfg!(all(windows, feature = "openvino")),
+            accelerator_supported: cfg!(parakeet_accel),
             preference: *self.device_preference.read().await,
             active_device: model.as_ref().map(|model| model.encoder_device()),
             fallback_reason: model
