@@ -219,8 +219,14 @@ pub fn get_available_models() -> Vec<ModelDef> {
     ];
     #[cfg(all(windows, feature = "openvino"))]
     models.push(npu_summary_model());
+    // The model's QNN context binaries are compiled for the X Elite / X Plus NPU (HTP v73).
+    // Qualcomm does not guarantee them on X2 (v81), so X2 machines keep the CPU summarizers.
     #[cfg(all(windows, feature = "qnn"))]
-    models.push(qnn_summary_model());
+    if crate::parakeet_engine::qnn::soc_generation() == Some(crate::parakeet_engine::qnn::SocGeneration::X)
+        || std::env::var_os("MEETILY_QNN_SUMMARY_ANY_SOC").is_some_and(|v| v == "1")
+    {
+        models.push(qnn_summary_model());
+    }
     models
 }
 
@@ -245,7 +251,7 @@ const QNN_SUMMARY_MODEL_URL: &str =
 /// Qwen2.5 1.5B Instruct for the Snapdragon X Elite/X Plus Hexagon NPU (HTP v73): llmware's
 /// ONNX Runtime GenAI build (Apache-2.0, int4, QNN context binaries compiled for SC8380XP). The
 /// transformer runs on the NPU, embeddings and LM head on the CPU. Snapdragon X2 needs binaries
-/// compiled for HTP v81 and is not covered by this model.
+/// compiled for HTP v81 and is not offered there (see get_available_models).
 #[cfg(all(windows, feature = "qnn"))]
 fn qnn_summary_model() -> ModelDef {
     ModelDef {

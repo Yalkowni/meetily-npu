@@ -227,6 +227,12 @@ fn processor_name() -> Option<String> {
     Some(name.trim_end_matches('\0').trim().to_string())
 }
 
+/// This machine's Snapdragon generation, if it is one the NPU paths support (cached).
+pub fn soc_generation() -> Option<SocGeneration> {
+    static GENERATION: OnceLock<Option<SocGeneration>> = OnceLock::new();
+    *GENERATION.get_or_init(|| processor_name().as_deref().and_then(classify_processor))
+}
+
 /// Whether this machine's NPU may be tried at all. Pre-2024 Snapdragon chips (and anything
 /// unrecognized) go straight to the CPU encoder with the reason logged; they never attempt
 /// the HTP. MEETILY_QNN_SKIP_SOC_CHECK=1 bypasses the check (e.g. for a newer chip that is
