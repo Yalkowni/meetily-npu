@@ -4,7 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import Image from 'next/image';
 import AnalyticsConsentSwitch from "./AnalyticsConsentSwitch";
 import { UpdateDialog } from "./UpdateDialog";
-import { updateService, UpdateInfo } from '@/services/updateService';
+import { updateService, UpdateInfo, FORK_UPDATES_DISABLED } from '@/services/updateService';
 import { Button } from './ui/button';
 import { Loader2, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -36,6 +36,10 @@ export function About() {
             setUpdateInfo(info);
             if (info.available) {
                 setShowUpdateDialog(true);
+            } else if (FORK_UPDATES_DISABLED) {
+                toast.info('Automatic updates are off in this fork', {
+                    description: "New versions are published on the fork's GitHub Releases page.",
+                });
             } else {
                 toast.success('You are running the latest version');
             }
