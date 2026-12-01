@@ -64,6 +64,43 @@ A privacy-first AI meeting assistant that captures, transcribes, and summarizes 
 
 </details>
 
+## About this fork: NPU acceleration and extras (Windows)
+
+This fork runs Meetily's speech recognition on the laptop's **NPU** and adds a few features
+for Windows. Everything stays on the device, as in upstream Meetily.
+
+**Why.** On a Core Ultra 9 laptop, stock Meetily used 2,052 CPU-seconds to live-transcribe a
+7-minute meeting. That is about five cores busy for the whole call: loud fans, a draining
+battery and a sluggish PC. Modern laptops have an NPU built for exactly this kind of steady,
+low-power work.
+
+**What we found** (details and every number in [docs/NPU_ACCELERATION.md](docs/NPU_ACCELERATION.md)):
+
+| 7.2-min meeting, live | Speed | CPU time | Word error rate |
+|---|---|---|---|
+| Stock (CPU, int8) | 2.6× realtime | 2,052 CPU-s | 3.19% |
+| This fork, Intel NPU | 45–53× realtime | 2.2–2.6 CPU-s | 2.06% |
+
+- **Same accuracy.** On 200 LibriSpeech utterances: NPU 1.67%, CPU FP32 1.70%, CPU int8
+  1.63% word error rate.
+- **Snapdragon X Elite.** The Hexagon NPU encodes a 30 s window in 250 ms (CPU: 6.1 s), with
+  an identical transcript.
+- **Dead ends.** Short or stitched windows lost words; the int8 model doesn't compile for
+  the NPU. That's why the design uses one padded 30 s window with an FP16 encoder.
+
+**What it adds:**
+
+| Feature | Where | Notes |
+|---|---|---|
+| Parakeet on the NPU | Settings → Transcription | Auto (NPU → GPU → CPU) / NPU / CPU, shows where it runs and why it fell back |
+| Speaker identification | Settings → Transcription | "Speaker 1, 2, …" labels; voice model on the NPU (4.9 ms vs 267 ms per segment on CPU); 87.5–100% on test meetings |
+| Hold-to-dictate | Settings → Dictation | Hold the Copilot key (or another key) anywhere, speak, release: text is pasted where the cursor is, ~250 ms after release |
+| Meeting detection | Settings → Recordings | Notices Zoom/Teams/Meet/Webex/Slack calls by microphone use; asks to record, or records automatically and stops when the call ends |
+| Screen recording | Settings → Recordings | Optional screen video, GPU-encoded (Quick Sync), merged with the meeting audio |
+
+**How it was tested:** [docs/FORK_FEATURES.md](docs/FORK_FEATURES.md) has the test method and
+results for each feature. Non-Windows builds and the stock CPU path are unchanged.
+
 ## Introduction
 
 Meetily is a privacy-first AI meeting assistant that runs entirely on your local machine. It captures your meetings, transcribes them in real-time, and generates summaries with a local model by default. Audio and transcription never leave your device. If you choose a cloud AI provider for summaries, only the transcript text is sent to it. This makes it the perfect solution for professionals and enterprises who need to maintain complete control over their sensitive information.
