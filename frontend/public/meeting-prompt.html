@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Meetily</title>
+  <link rel="stylesheet" href="meeting-prompt.css">
+</head>
+<body>
+  <div class="card">
+    <div class="title"><span class="dot"></span><span id="title">Meeting detected</span></div>
+    <p class="text">Record and transcribe it with Meetily?</p>
+    <div class="buttons">
+      <button class="secondary" data-action="dismiss">Not now</button>
+      <button class="primary" id="record-screen" data-action="record_screen" hidden>Record + screen</button>
+      <button class="primary" data-action="record">Record</button>
+    </div>
+  </div>
+  <script src="meeting-prompt.js"></script>
+</body>
+</html>

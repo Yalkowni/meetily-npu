@@ -44,6 +44,7 @@ pub mod console_utils;
 pub mod database;
 pub mod diarization;
 pub mod dictation;
+pub mod meeting_detect;
 pub mod doodle;
 pub mod notifications;
 pub mod ollama;
@@ -678,6 +679,9 @@ pub fn run() {
             // Hold-to-dictate: install the hotkey if the user turned it on
             dictation::commands::init(&_app.handle());
 
+            // Meeting detection: watch for calls in Zoom, Teams, Meet, ...
+            meeting_detect::commands::init(&_app.handle());
+
             // Started by "start at sign-in": stay in the tray
             #[cfg(windows)]
             if dictation::autostart::launched_minimized() {
@@ -802,6 +806,9 @@ pub fn run() {
             dictation::commands::dictation_set_settings,
             dictation::commands::dictation_get_status,
             dictation::commands::dictation_set_start_at_login,
+            meeting_detect::commands::meeting_detection_get_status,
+            meeting_detect::commands::meeting_detection_set_settings,
+            meeting_detect::commands::meeting_prompt_respond,
             parakeet_engine::commands::parakeet_get_current_model,
             parakeet_engine::commands::parakeet_is_model_loaded,
             parakeet_engine::commands::parakeet_has_available_models,
