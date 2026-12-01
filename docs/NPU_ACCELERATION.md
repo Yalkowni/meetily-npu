@@ -156,9 +156,11 @@ Written without a Ryzen AI laptop; see the README for what was and was not verif
   - **Model:** AMD's `amd/Qwen3-1.7B_rai_1.9.0_npu` (AWQ UINT4, BFP16 activations, NPU-only),
     repackaged unchanged as `.rainpu.tar`.
   - **Check:** the helper's backend ran end to end with the CPU builds of ONNX Runtime GenAI
-    0.14.1 and 0.18.0 and a CPU Qwen3-1.7B INT4 model.
-  - **Version clue:** 0.14 rejects the newer `genai_config.json` keys that AMD's 1.9 model also
-    uses, so Ryzen AI 1.9 must ship a newer ONNX Runtime GenAI.
+    0.14.1, 0.18.0 and 0.20.0 and a CPU Qwen3-1.7B INT4 model.
+  - **Packaging:** the packed AMD model (2.66 GB, PAX tar with `cache/`) unpacks correctly.
+  - **AMD's own runtime is required:** the public releases 0.14-0.20 all reject the AMD model's
+    `genai_config.json` (for example the `kv_cache_block_size` key). So the model needs the
+    ONNX Runtime GenAI build that ships with Ryzen AI Software, which is the one the helper loads.
 - **Speaker identification** stays on the CPU on AMD: the NPU runs one model at a time.
 - **Open questions only an AMD laptop can answer:**
   - Does the 30 s window compile (AMD's demo uses 15 s)?

@@ -173,11 +173,14 @@ fn unpack_tar(path: &Path, dir: &Path) -> Result<()> {
         // that could leave the folder (`unpack_in` also rejects `..` and absolute paths).
         let safe = name.components().all(|c| matches!(c, std::path::Component::Normal(_)));
         let kind = entry.header().entry_type();
-        if !safe || !(kind.is_file() || kind.is_dir()) {
-            bail!("unexpected archive entry {:?}", name);
+        if !safe {
+            bail!("unexpected archive entry {:?} (path)", name);
         }
-        if !entry.unpack_in(dir)? {
-            bail!("unexpected archive entry {:?}", name);
+        if !(kind.is_file() || kind.is_dir()) {
+            bail!("unexpected archive entry {:?} (type {:?})", name, kind);
+        }
+        if !entry.unpack_in(dir).with_context(|| format!("unpacking {:?}", name))? {
+            bail!("unexpected archive entry {:?} (outside the folder)", name);
         }
     }
     Ok(())
