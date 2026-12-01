@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "frontend/src-tauri",
     "llama-helper",
-    "ov-llm-helper"
+    "npu-llm-helper"
 ]
 
 # Shared workspace settings

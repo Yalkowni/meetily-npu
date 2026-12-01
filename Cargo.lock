@@ -3912,6 +3912,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "npu-llm-helper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libloading 0.8.9",
+ "serde",
+ "serde_json",
+ "tar",
+]
+
+[[package]]
 name = "ntapi"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4397,17 +4408,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.18",
-]
-
-[[package]]
-name = "ov-llm-helper"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libloading 0.8.9",
- "serde",
- "serde_json",
- "tar",
 ]
 
 [[package]]

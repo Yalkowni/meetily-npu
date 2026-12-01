@@ -1,8 +1,10 @@
-// `openvino` feature: OpenVINO GenAI 2026.5 runtime for the NPU summary helper
-// (`ov-llm-helper`, built from the workspace crate of that name and copied into the same folder
-// by `scripts/build-ov-llm-helper.ps1`).
+// NPU summary helper runtimes (staged into binaries/npu-llm, bundled as the npu-llm folder).
 //
-// It lives in its own resource folder, `ov-genai/`, because the speech engine's ONNX Runtime
+// `openvino` feature: OpenVINO GenAI 2026.5 runtime for the NPU summary helper
+// (`npu-llm-helper`, built from the workspace crate of that name and copied into the same folder
+// by `scripts/build-npu-llm-helper.ps1`).
+//
+// It lives in its own resource folder, `npu-llm/`, because the speech engine's ONNX Runtime
 // OpenVINO EP next to the main executable is ABI-bound to OpenVINO 2025.4.1. The helper loads
 // these DLLs with LOAD_WITH_ALTERED_SEARCH_PATH, so the two OpenVINO versions never mix.
 //
@@ -51,43 +53,70 @@ const GENAI_RUNTIME: &[Archive] = &[Archive {
     ],
 }];
 
+// `qnn` feature (Snapdragon X, aarch64-pc-windows-msvc): ONNX Runtime GenAI for QNN. It runs on
+// the ONNX Runtime 1.24.4 QNN build the speech engine already bundles next to the main exe, which
+// is exactly what GenAI-QNN 0.13.1 is built against, so only the GenAI library itself is staged.
+const GENAI_QNN_RUNTIME: &[Archive] = &[Archive {
+    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntimegenai.qnn/0.13.1/microsoft.ml.onnxruntimegenai.qnn.0.13.1.nupkg",
+    size: 2_353_463,
+    sha256: "4662f68b51ea96da94536d40288ad3a89122225329c28fc19d33d2a660b43ad1",
+    artifacts: &[
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/onnxruntime-genai.dll",
+            output_name: "onnxruntime-genai.dll",
+            size: 5_809_224,
+            sha256: "ee2f589014e90ed185624e1fa8dfca5685acfbfb2a7bd0a38cacba1828f5f40a",
+        },
+        Artifact {
+            archive_path: "LICENSE",
+            output_name: "onnxruntime-genai-LICENSE.txt",
+            size: 1_162,
+            sha256: "9906940f61b1f0b533fa7d99baf55178b2808fbe113ea51dfbfad8572ccd5f2b",
+        },
+    ],
+}];
+
 const PLACEHOLDER: &str = "README.txt";
 
-/// Stage `binaries/ov-genai`. Without the `openvino` feature the folder only holds a README,
-/// so the resource mapping in tauri.windows.conf.json stays valid.
-pub fn ensure_ov_genai_runtime() {
+/// Stage `binaries/npu-llm` for the NPU summary helper. Without the `openvino` or `qnn` feature
+/// the folder only holds a README, so the resource mapping in tauri.windows.conf.json stays valid.
+pub fn ensure_npu_llm_runtime() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    println!("cargo:rerun-if-changed=binaries/ov-genai");
+    println!("cargo:rerun-if-changed=binaries/npu-llm");
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
-    let destination = Path::new(&manifest_dir).join("binaries").join("ov-genai");
-    fs::create_dir_all(&destination).expect("Failed to create binaries/ov-genai");
+    let destination = Path::new(&manifest_dir).join("binaries").join("npu-llm");
+    fs::create_dir_all(&destination).expect("Failed to create binaries/npu-llm");
 
-    if env::var_os("CARGO_FEATURE_OPENVINO").is_none() {
+    let (runtime, name) = if env::var_os("CARGO_FEATURE_OPENVINO").is_some() {
+        (GENAI_RUNTIME, "OpenVINO GenAI")
+    } else if env::var_os("CARGO_FEATURE_QNN").is_some() {
+        (GENAI_QNN_RUNTIME, "ONNX Runtime GenAI (QNN)")
+    } else {
         let _ = fs::write(
             destination.join(PLACEHOLDER),
-            "The NPU summary runtime is included only in builds with the `openvino` feature.\n",
+            "The NPU summary runtime is included only in builds with the `openvino` or `qnn` feature.\n",
         );
         return;
-    }
+    };
     let _ = fs::remove_file(destination.join(PLACEHOLDER));
 
-    let missing_or_bad = GENAI_RUNTIME[0].artifacts.iter().any(|artifact| {
+    let missing_or_bad = runtime[0].artifacts.iter().any(|artifact| {
         verify_file(&destination.join(artifact.output_name), artifact.output_name, artifact.size, artifact.sha256).is_err()
     });
     if missing_or_bad {
-        let archive_path = env::temp_dir().join(format!("meetily-ov-genai-{}.zip", process::id()));
-        let result = stage_archive(&GENAI_RUNTIME[0], &archive_path, &destination);
+        let archive_path = env::temp_dir().join(format!("meetily-npu-llm-{}.zip", process::id()));
+        let result = stage_archive(&runtime[0], &archive_path, &destination);
         let _ = fs::remove_file(&archive_path);
         if let Err(error) = result {
-            panic!("Failed to stage the OpenVINO GenAI runtime: {error}");
+            panic!("Failed to stage the {name} runtime: {error}");
         }
-        println!("cargo:warning=Bundled verified OpenVINO GenAI runtime at {}", destination.display());
+        println!("cargo:warning=Bundled verified {name} runtime at {}", destination.display());
     }
-    if !destination.join("ov-llm-helper.exe").exists() {
+    if !destination.join("npu-llm-helper.exe").exists() {
         println!(
-            "cargo:warning=binaries/ov-genai/ov-llm-helper.exe is missing; run frontend/scripts/build-ov-llm-helper.ps1 (the NPU summary model will not work without it)"
+            "cargo:warning=binaries/npu-llm/npu-llm-helper.exe is missing; run frontend/scripts/build-npu-llm-helper.ps1 (the NPU summary model will not work without it)"
         );
     }
 }

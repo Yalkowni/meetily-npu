@@ -3,7 +3,7 @@
     "resources": {
       "templates": "templates",
       "binaries/onnxruntime": ".",
-      "binaries/ov-genai": "ov-genai"
+      "binaries/npu-llm": "npu-llm"
     }
   }
 }

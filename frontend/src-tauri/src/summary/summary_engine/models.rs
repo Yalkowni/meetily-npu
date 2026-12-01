@@ -219,15 +219,47 @@ pub fn get_available_models() -> Vec<ModelDef> {
     ];
     #[cfg(all(windows, feature = "openvino"))]
     models.push(npu_summary_model());
+    #[cfg(all(windows, feature = "qnn"))]
+    models.push(qnn_summary_model());
     models
 }
 
-/// File suffix of OpenVINO NPU models (an uncompressed tar of an OpenVINO IR folder). These are
-/// run by `ov-llm-helper` instead of `llama-helper`.
+/// File suffix of Intel NPU models (an uncompressed tar of an OpenVINO IR folder).
 pub const NPU_MODEL_SUFFIX: &str = ".ovnpu.tar";
+/// File suffix of Snapdragon NPU models (an uncompressed tar of an ONNX Runtime GenAI folder
+/// with QNN context binaries).
+pub const QNN_MODEL_SUFFIX: &str = ".qnnnpu.tar";
 
+/// NPU models are run by `npu-llm-helper` instead of `llama-helper`.
 pub fn is_npu_model_file(path: &std::path::Path) -> bool {
-    path.to_string_lossy().ends_with(NPU_MODEL_SUFFIX)
+    let name = path.to_string_lossy();
+    name.ends_with(NPU_MODEL_SUFFIX) || name.ends_with(QNN_MODEL_SUFFIX)
+}
+
+/// Where the Snapdragon NPU model is published (the fork's GitHub release).
+/// `MEETILY_QNN_SUMMARY_MODEL_URL` overrides it.
+#[cfg(all(windows, feature = "qnn"))]
+const QNN_SUMMARY_MODEL_URL: &str =
+    "https://github.com/FORK_OWNER/meetily/releases/download/npu-summary-model-v1/qwen2.5-1.5b-instruct-qnn.qnnnpu.tar";
+
+/// Qwen2.5 1.5B Instruct for the Snapdragon X Elite/X Plus Hexagon NPU (HTP v73): llmware's
+/// ONNX Runtime GenAI build (Apache-2.0, int4, QNN context binaries compiled for SC8380XP). The
+/// transformer runs on the NPU, embeddings and LM head on the CPU. Snapdragon X2 needs binaries
+/// compiled for HTP v81 and is not covered by this model.
+#[cfg(all(windows, feature = "qnn"))]
+fn qnn_summary_model() -> ModelDef {
+    ModelDef {
+        name: "qwen2.5:1.5b-qnn".to_string(),
+        display_name: "Qwen2.5 1.5B on Snapdragon NPU (Fast, low power)".to_string(),
+        gguf_file: format!("qwen2.5-1.5b-instruct-qnn{}", QNN_MODEL_SUFFIX),
+        template: "chatml".to_string(),
+        download_url: std::env::var("MEETILY_QNN_SUMMARY_MODEL_URL").unwrap_or_else(|_| QNN_SUMMARY_MODEL_URL.to_string()),
+        size_mb: 968,
+        context_size: 3072,
+        layer_count: 28,
+        sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
+        description: "Runs on the Snapdragon X Elite / X Plus NPU: summarizes a meeting while the CPU stays idle.".to_string(),
+    }
 }
 
 /// Where the NPU model is published (the fork's GitHub release). `MEETILY_NPU_SUMMARY_MODEL_URL`
@@ -315,6 +347,15 @@ pub const QWEN35_NONTHINKING_TEMPLATE: &str = "\
 
 ";
 
+/// Plain ChatML (Qwen 2.5 and other ChatML instruct models without a reasoning mode).
+pub const CHATML_TEMPLATE: &str = "\
+<|im_start|>system
+{system_prompt}<|im_end|>
+<|im_start|>user
+{user_prompt}<|im_end|>
+<|im_start|>assistant
+";
+
 fn escape_user_prompt_control_markers(user_prompt: &str) -> String {
     user_prompt
         .replace("<|im_start|>", "< |im_start| >")
@@ -342,6 +383,7 @@ pub fn format_prompt(
     let template = match template_name {
         "gemma3" => GEMMA3_TEMPLATE,
         "qwen3.5_nonthinking" => QWEN35_NONTHINKING_TEMPLATE,
+        "chatml" => CHATML_TEMPLATE,
         _ => return Err(anyhow!("Unknown template: {}", template_name)),
     };
 

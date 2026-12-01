@@ -2,8 +2,8 @@
 mod ffmpeg;
 #[path = "build/onnxruntime.rs"]
 mod onnxruntime;
-#[path = "build/ov_genai.rs"]
-mod ov_genai;
+#[path = "build/npu_llm.rs"]
+mod npu_llm;
 
 fn main() {
     emit_parakeet_backend_cfgs();
@@ -24,7 +24,7 @@ fn main() {
     // Download and bundle FFmpeg binary at build-time to eliminate runtime download delays
     ffmpeg::ensure_ffmpeg_binary();
     onnxruntime::ensure_onnxruntime_runtime();
-    ov_genai::ensure_ov_genai_runtime();
+    npu_llm::ensure_npu_llm_runtime();
 
     tauri_build::build()
 }

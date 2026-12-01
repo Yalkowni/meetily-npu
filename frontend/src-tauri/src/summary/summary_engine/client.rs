@@ -359,10 +359,10 @@ mod tests {
 }
 
 /// End-to-end check of the NPU summary path through the real sidecar manager:
-/// `SUMMARY_APP_DATA` must contain `models/summary/qwen3-1.7b-npu-int4.ovnpu.tar`, and
-/// `binaries/ov-genai` must hold the staged runtime plus `ov-llm-helper.exe`.
-/// `cargo test --release --features openvino --lib npu_summary_end_to_end -- --ignored --nocapture`
-#[cfg(all(test, windows, feature = "openvino"))]
+/// `SUMMARY_APP_DATA` must contain the NPU model archive in `models/summary/`, and
+/// `binaries/npu-llm` must hold the staged runtime plus `npu-llm-helper.exe`.
+/// `cargo test --release --features openvino|qnn --lib npu_summary_end_to_end -- --ignored --nocapture`
+#[cfg(all(test, windows, any(feature = "openvino", feature = "qnn")))]
 mod npu_end_to_end {
     #[tokio::test]
     #[ignore = "needs the NPU model archive and the staged OpenVINO GenAI runtime"]
@@ -373,7 +373,7 @@ mod npu_end_to_end {
             let started = std::time::Instant::now();
             let text = super::generate_with_builtin(
                 &app_data,
-                "qwen3:1.7b-npu",
+                if cfg!(feature = "qnn") { "qwen2.5:1.5b-qnn" } else { "qwen3:1.7b-npu" },
                 "You are a meeting assistant. Write concise, factual Markdown.",
                 &format!("Summarize this meeting with sections Summary, Key decisions, Action items (owner: task, deadline).\n\n{}", transcript),
                 None,
