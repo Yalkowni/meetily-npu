@@ -96,7 +96,7 @@ fn looks_like_owner(candidate: &str) -> bool {
     let words = c.split_whitespace().count();
     (1..=4).contains(&words)
         && c.chars().next().is_some_and(|ch| ch.is_uppercase())
-        && !c.contains(['.', '?', '!'])
+        && !c.contains(['.', '?', '!', '(', ')', '[', ']'])
         && !["task", "action", "owner", "note", "decision", "summary"].contains(&c.to_lowercase().as_str())
 }
 
@@ -122,6 +122,32 @@ fn split_owner(item: &str) -> (Option<String>, String) {
     (None, item.to_string())
 }
 
+/// `text` without a leading case-insensitive label such as "Task:".
+fn strip_label<'a>(text: &'a str, labels: &[&str]) -> Option<&'a str> {
+    let lower = text.to_lowercase();
+    labels
+        .iter()
+        .find(|l| lower.starts_with(*l))
+        .and_then(|l| text.get(l.len()..))
+        .map(str::trim)
+        .filter(|rest| !rest.is_empty())
+}
+
+/// A parent list line that groups the items under it, and the owner it names, if any:
+/// "**Owner: Marco**", "**Marco**" (a bare name) or "**Mobile release**:" (no owner).
+fn group_label(content: &str) -> Option<Option<String>> {
+    let label = plain(content);
+    let with_colon = label.ends_with(':');
+    let label = label.trim_end_matches(':').trim();
+    if let Some(name) = strip_label(label, &["owner:", "owners:", "assignee:", "responsible:"]) {
+        return Some(Some(name.to_string()));
+    }
+    if with_colon {
+        return Some(None);
+    }
+    looks_like_owner(label).then(|| Some(label.to_string()))
+}
+
 fn parse_item(raw: &str) -> Option<ParsedItem> {
     let mut text = raw.trim().to_string();
     let mut done = false;
@@ -131,9 +157,15 @@ fn parse_item(raw: &str) -> Option<ParsedItem> {
             done = checked;
         }
     }
-    let text = plain(&text);
+    let mut text = plain(&text);
     if text.is_empty() || text.to_lowercase().starts_with("none") {
         return None;
+    }
+    // "Task: Fix the crash" (a label, not an owner) unless it is "Task: X, Owner: Y".
+    if !text.to_lowercase().contains("owner:") {
+        if let Some(rest) = strip_label(&text, &["task:", "action:", "action item:", "todo:", "to-do:"]) {
+            text = rest.to_string();
+        }
     }
     let (owner, task) = split_owner(&text);
     let (task, due) = split_due(&task);
@@ -211,13 +243,26 @@ pub fn extract(markdown: &str) -> Vec<ParsedItem> {
             }
         } else {
             let entries: Vec<(usize, &str)> = body.iter().filter_map(|l| list_item(l)).collect();
+            // Owners named by enclosing group lines, innermost last.
+            let mut owners: Vec<(usize, String)> = Vec::new();
             for (k, (indent, content)) in entries.iter().enumerate() {
-                // A parent like "**Mobile release**:" with deeper children is a group label.
-                let has_children = entries.get(k + 1).is_some_and(|(next, _)| next > indent);
-                if has_children && plain(content).ends_with(':') {
-                    continue;
+                while owners.last().is_some_and(|(level, _)| level >= indent) {
+                    owners.pop();
                 }
-                if let Some(item) = parse_item(content) {
+                // A parent with deeper children may be a group label rather than a task.
+                let has_children = entries.get(k + 1).is_some_and(|(next, _)| next > indent);
+                if has_children {
+                    if let Some(owner) = group_label(content) {
+                        if let Some(owner) = owner {
+                            owners.push((*indent, owner));
+                        }
+                        continue;
+                    }
+                }
+                if let Some(mut item) = parse_item(content) {
+                    if item.owner.is_none() {
+                        item.owner = owners.last().map(|(_, owner)| owner.clone());
+                    }
                     if !items.iter().any(|existing: &ParsedItem| existing.text == item.text && existing.owner == item.owner) {
                         items.push(item);
                     }
@@ -332,6 +377,18 @@ mod tests {
         let items = extract(md);
         assert!(items[0].done && !items[1].done);
         assert_eq!(items[1].due.as_deref(), Some("Monday"));
+    }
+
+    #[test]
+    fn owner_groups_with_task_labels() {
+        // Qwen3 1.7B on the Snapdragon NPU, verbatim layout.
+        let md = "## **Action Items**  \n- **Owner: Marco**  \n  - **Task**: Fix upload crash (deadline: Thursday end).  \n  - **Task**: Fix DKIM (deadline: today).  \n- **Owner: Priya**  \n  - **Task**: Email Dana about new release date (deadline: today).  \n";
+        let items = extract(md);
+        assert_eq!(items.len(), 3, "{:?}", items);
+        assert_eq!(items[0].owner.as_deref(), Some("Marco"));
+        assert!(items[0].text.starts_with("Fix upload crash"), "{:?}", items[0]);
+        assert_eq!(items[2].owner.as_deref(), Some("Priya"));
+        assert!(items[2].text.starts_with("Email Dana"), "{:?}", items[2]);
     }
 
     #[test]
