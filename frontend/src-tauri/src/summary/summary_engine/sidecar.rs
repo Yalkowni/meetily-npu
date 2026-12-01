@@ -76,7 +76,12 @@ impl Drop for RequestGuard {
 impl SidecarManager {
     /// Create a new sidecar manager
     pub fn new(_app_data_dir: PathBuf) -> Result<Self> {
-        let helper_binary_path = Self::resolve_helper_binary()?;
+        // NPU models use npu-llm-helper instead, so a missing llama-helper is only an error when a
+        // GGUF model is started (see spawn).
+        let helper_binary_path = Self::resolve_helper_binary().unwrap_or_else(|e| {
+            log::warn!("{}", e);
+            PathBuf::new()
+        });
 
         // Get idle timeout from env var or use default
         let idle_timeout_secs = std::env::var("LLAMA_IDLE_TIMEOUT")
@@ -302,6 +307,10 @@ impl SidecarManager {
         log::info!("Model path: {}", model_path.display());
 
         #[cfg(unix)]
+        if self.helper_binary_path.as_os_str().is_empty() {
+            Self::resolve_helper_binary()?;
+        }
+        #[cfg(unix)]
         let mut command = tokio::process::Command::new("nice");
         
         // NPU models (OpenVINO IR on Intel, QNN on Snapdragon) run in npu-llm-helper, which speaks the same protocol.
@@ -309,6 +318,9 @@ impl SidecarManager {
         let helper = if models::is_npu_model_file(&model_path) {
             Self::resolve_ov_helper_binary()?
         } else {
+            if self.helper_binary_path.as_os_str().is_empty() {
+                Self::resolve_helper_binary()?;
+            }
             self.helper_binary_path.clone()
         };
         #[cfg(not(unix))]
