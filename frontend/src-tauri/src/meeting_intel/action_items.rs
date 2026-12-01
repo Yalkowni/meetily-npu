@@ -14,7 +14,7 @@ pub struct ParsedItem {
 
 fn is_action_heading(title: &str) -> bool {
     let t = title.to_lowercase();
-    ["action item", "action points", "next step", "to-do", "todo", "follow-up", "follow up", "tasks", "assignments"]
+    ["action item", "action points", "next step", "to-do", "todo", "follow-up", "follow up", "tasks", "assignments", "deliverable"]
         .iter()
         .any(|k| t.contains(k))
 }
@@ -160,6 +160,7 @@ fn parse_table(lines: &[&str]) -> Vec<ParsedItem> {
     let task_col = find(&["task", "action", "item", "what"]).unwrap_or(0);
     let owner_col = find(&["owner", "assignee", "who", "responsible"]);
     let due_col = find(&["due", "deadline", "date", "when"]);
+    let status_col = find(&["status", "done", "state"]);
     lines[1..]
         .iter()
         .filter(|l| !l.replace(['|', '-', ':', ' '], "").is_empty())
@@ -170,7 +171,11 @@ fn parse_table(lines: &[&str]) -> Vec<ParsedItem> {
                 return None;
             }
             let cell = |col: Option<usize>| col.and_then(|c| cells.get(c)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s != "-");
-            Some(ParsedItem { text, owner: cell(owner_col), due: cell(due_col), done: false })
+            let done = cell(status_col).is_some_and(|s| {
+                let s = s.to_lowercase();
+                s.contains("done") || s.contains("complete") || s.contains("closed") || s == "x" || s == "✓"
+            });
+            Some(ParsedItem { text, owner: cell(owner_col), due: cell(due_col), done })
         })
         .collect()
 }
@@ -196,8 +201,11 @@ pub fn extract(markdown: &str) -> Vec<ParsedItem> {
             end += 1;
         }
         let body: Vec<&str> = lines[start..end].iter().copied().filter(|l| !l.trim().is_empty()).collect();
-        if body.first().is_some_and(|l| l.trim_start().starts_with('|')) {
-            let table: Vec<&str> = body.iter().copied().take_while(|l| l.trim_start().starts_with('|')).collect();
+        // A table anywhere in the section (Meetily's templates ask for tables, sometimes after
+        // an introductory sentence); otherwise the section's list items.
+        let table_start = body.iter().position(|l| l.trim_start().starts_with('|'));
+        if let Some(t) = table_start {
+            let table: Vec<&str> = body[t..].iter().copied().take_while(|l| l.trim_start().starts_with('|')).collect();
             if table.len() > 1 {
                 items.extend(parse_table(&table));
             }
@@ -312,6 +320,18 @@ mod tests {
         let items = extract(md);
         assert_eq!(items[0], item("Roll out variant B", Some("Leo"), Some("Wednesday")));
         assert_eq!(items[1], item("Hire contractor", Some("Aisha"), None));
+    }
+
+    #[test]
+    fn meetily_template_tables() {
+        // standard_meeting.json
+        let md = "## Action Items\nHere are the tasks:\n\n| **Owner** | Task | Due | Reference Transcript Segment | Segment Time stamp |\n| --- | --- | --- | --- | --- |\n| **Marco** | Fix the upload crash | Thursday | \"I can switch us to the streaming decoder\" | 01:12 |\n";
+        assert_eq!(extract(md), vec![item("Fix the upload crash", Some("Marco"), Some("Thursday"))]);
+        // project_sync.json, with a status column
+        let md = "# Action Items\n| **Owner** | **Task** | **Due Date** | **Priority** | **Status** |\n| --- | --- | --- | --- | --- |\n| Leo | Roll out variant B | Wednesday | High | Done |\n| Aisha | Hire contractor | Monday | Medium | Open |\n";
+        let items = extract(md);
+        assert!(items[0].done && !items[1].done);
+        assert_eq!(items[1].due.as_deref(), Some("Monday"));
     }
 
     #[test]

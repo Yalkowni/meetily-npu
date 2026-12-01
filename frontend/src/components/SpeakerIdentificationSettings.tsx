@@ -95,8 +95,61 @@ export function SpeakerIdentificationSettings() {
             ? <>Voice model running on <span className="font-medium">{DEVICE_NAMES[status.active_device]}</span>. </>
             : null}
           Works best when people speak in turns; overlapping speech may be attributed to one speaker.
+          Click a speaker label in a meeting&apos;s transcript to give it a name.
         </p>
       )}
+      <SavedVoices />
+    </div>
+  );
+}
+
+interface SavedVoice {
+  name: string;
+  meetings: number;
+}
+
+// Voices the user named; recordings label matching speakers with these names.
+function SavedVoices() {
+  const [voices, setVoices] = useState<SavedVoice[]>([]);
+
+  const refresh = useCallback(() => {
+    invoke<SavedVoice[]>('voices_list').then(setVoices).catch(() => setVoices([]));
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const unlisten = listen('speakers-changed', refresh);
+    return () => {
+      unlisten.then(fn => fn());
+    };
+  }, [refresh]);
+
+  if (voices.length === 0) return null;
+
+  const forget = async (name: string) => {
+    try {
+      await invoke('voices_delete', { name });
+      toast.success(`Forgot ${name}'s voice`);
+      refresh();
+    } catch (err) {
+      toast.error('Could not remove the voice', { description: String(err) });
+    }
+  };
+
+  return (
+    <div className="mt-3 border-t border-gray-100 pt-3">
+      <p className="text-xs font-medium text-gray-700">Remembered voices</p>
+      <p className="text-xs text-gray-500 mb-2">New recordings label these people by name. Stored only on this computer.</p>
+      <ul className="space-y-1">
+        {voices.map(v => (
+          <li key={v.name} className="flex items-center justify-between text-sm">
+            <span>
+              {v.name} <span className="text-xs text-gray-500">({v.meetings} meeting{v.meetings === 1 ? '' : 's'})</span>
+            </span>
+            <button onClick={() => forget(v.name)} className="text-xs text-red-600 hover:underline">Forget</button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

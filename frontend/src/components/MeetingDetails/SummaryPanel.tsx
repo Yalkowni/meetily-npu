@@ -2,6 +2,7 @@
 
 import { MeetingSummary, Summary, Transcript } from '@/types';
 import { BlockNoteSummaryView, BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummaryView';
+import { ActionItemsCard } from './ActionItemsCard';
 import { EmptyStateSummary } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { SummaryGeneratorButtonGroup } from './SummaryGeneratorButtonGroup';
@@ -296,6 +297,7 @@ export function SummaryPanel({
       ) : (
         <div className="flex-1 overflow-y-auto overflow-x-auto min-h-0">
           <div className="p-6 w-full">
+            <ActionItemsCard meetingId={meeting.id} refreshKey={`${summaryStatus}-${isSaving}`} />
             <BlockNoteSummaryView
               ref={summaryRef}
               summaryData={aiSummary}

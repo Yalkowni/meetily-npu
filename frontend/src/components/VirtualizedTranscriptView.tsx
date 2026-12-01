@@ -34,6 +34,8 @@ export interface VirtualizedTranscriptViewProps {
     totalCount?: number;
     loadedCount?: number;
     onLoadMore?: () => void;
+    /** Click on a speaker label (e.g. to rename the speaker) */
+    onSpeakerClick?: (speaker: string) => void;
 }
 
 // Threshold for enabling virtualization (below this, use simple rendering)
@@ -74,8 +76,14 @@ const SPEAKER_COLORS = [
 ];
 
 function speakerColor(speaker: string): string {
-    const number = parseInt(speaker.replace(/\D/g, ''), 10);
-    return SPEAKER_COLORS[(Number.isNaN(number) ? 0 : number - 1) % SPEAKER_COLORS.length];
+    const numbered = /^Speaker (\d+)$/.exec(speaker);
+    if (numbered) {
+        return SPEAKER_COLORS[(parseInt(numbered[1], 10) - 1) % SPEAKER_COLORS.length];
+    }
+    // Named speakers: stable color from the name.
+    let hash = 0;
+    for (const ch of speaker) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return SPEAKER_COLORS[hash % SPEAKER_COLORS.length];
 }
 
 // Memoized transcript segment component
@@ -87,6 +95,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
     speaker,
     isStreaming,
     showConfidence,
+    onSpeakerClick,
 }: {
     id: string;
     timestamp: number;
@@ -95,12 +104,23 @@ const TranscriptSegment = memo(function TranscriptSegment({
     speaker?: string;
     isStreaming: boolean;
     showConfidence: boolean;
+    onSpeakerClick?: (speaker: string) => void;
 }) {
     const displayText = cleanStopWords(text) || (text.trim() === '' ? '[Silence]' : text);
+    const tagClass = `inline-block text-xs font-medium rounded px-1.5 py-0.5 mb-1 ${speaker ? speakerColor(speaker) : ''}`;
     const speakerTag = speaker ? (
-        <span className={`inline-block text-xs font-medium rounded px-1.5 py-0.5 mb-1 ${speakerColor(speaker)}`}>
-            {speaker}
-        </span>
+        onSpeakerClick ? (
+            <button
+                type="button"
+                onClick={() => onSpeakerClick(speaker)}
+                title="Rename this speaker"
+                className={`${tagClass} hover:ring-1 hover:ring-current cursor-pointer`}
+            >
+                {speaker}
+            </button>
+        ) : (
+            <span className={tagClass}>{speaker}</span>
+        )
     ) : null;
 
     return (
@@ -147,6 +167,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     totalCount = 0,
     loadedCount = 0,
     onLoadMore,
+    onSpeakerClick,
 }) => {
     // Create scroll ref first - shared between virtualizer and auto-scroll hook
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -318,6 +339,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         text={getDisplayText(segment)}
                                         confidence={segment.confidence}
                                         speaker={segment.speaker}
+                                        onSpeakerClick={onSpeakerClick}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
                                     />
@@ -375,6 +397,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         text={getDisplayText(segment)}
                                         confidence={segment.confidence}
                                         speaker={segment.speaker}
+                                        onSpeakerClick={onSpeakerClick}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
                                     />
