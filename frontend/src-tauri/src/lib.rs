@@ -42,6 +42,7 @@ pub mod audio;
 pub mod config;
 pub mod console_utils;
 pub mod database;
+pub mod diarization;
 pub mod doodle;
 pub mod notifications;
 pub mod ollama;
@@ -670,6 +671,9 @@ pub fn run() {
             // Set Parakeet models directory
             parakeet_engine::commands::set_models_directory(&_app.handle());
 
+            // Speaker identification: load its model in the background if enabled
+            diarization::commands::init(&_app.handle());
+
             // Initialize Parakeet engine on startup
             tauri::async_runtime::spawn(async {
                 if let Err(e) = parakeet_engine::commands::parakeet_init().await {
@@ -780,6 +784,8 @@ pub fn run() {
             parakeet_engine::commands::parakeet_load_model,
             parakeet_engine::commands::parakeet_get_device_status,
             parakeet_engine::commands::parakeet_set_device_preference,
+            diarization::commands::diarization_get_status,
+            diarization::commands::diarization_set_enabled,
             parakeet_engine::commands::parakeet_get_current_model,
             parakeet_engine::commands::parakeet_is_model_loaded,
             parakeet_engine::commands::parakeet_has_available_models,

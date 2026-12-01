@@ -172,6 +172,9 @@ pub struct TranscriptUpdate {
     pub audio_start_time: f64, // Seconds from recording start (e.g., 125.3)
     pub audio_end_time: f64,   // Seconds from recording start (e.g., 128.6)
     pub duration: f64,          // Segment duration in seconds (e.g., 3.3)
+    // Speaker identification label (e.g., "Speaker 2"), when enabled
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
 }
 
 // NOTE: get_transcript_history and get_recording_meeting_name functions
@@ -236,6 +239,15 @@ pub fn start_transcription_task<R: Runtime>(
                     let chunk_duration = chunk.data.len() as f64 / chunk.sample_rate as f64;
                     let processing_started = Instant::now();
 
+                    // Keep 16 kHz audio for the speaker label only when speaker identification is on
+                    let speaker_audio = crate::diarization::is_loaded().then(|| {
+                        if chunk.sample_rate != 16000 {
+                            crate::audio::audio_processing::resample_audio(&chunk.data, chunk.sample_rate, 16000)
+                        } else {
+                            chunk.data.clone()
+                        }
+                    });
+
                     if !engine_clone.is_model_loaded().await {
                         stats.record_failure(WorkerFailureCategory::ModelNotLoaded);
                     } else {
@@ -267,6 +279,12 @@ pub fn start_transcription_task<R: Runtime>(
                                         stats.record_failure(WorkerFailureCategory::SpeechDetectedEmit);
                                     }
 
+                                    let speaker = match &speaker_audio {
+                                        Some(samples) => {
+                                            crate::diarization::label_segment_async(samples).await
+                                        }
+                                        None => None,
+                                    };
                                     let sequence_id =
                                         SEQUENCE_COUNTER.fetch_add(1, Ordering::SeqCst);
                                     let update = TranscriptUpdate {
@@ -280,6 +298,7 @@ pub fn start_transcription_task<R: Runtime>(
                                         audio_start_time: chunk_timestamp,
                                         audio_end_time: chunk_timestamp + chunk_duration,
                                         duration: chunk_duration,
+                                        speaker,
                                     };
 
                                     if app_clone.emit("transcript-update", &update).is_ok() {

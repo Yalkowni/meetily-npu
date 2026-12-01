@@ -63,12 +63,28 @@ function cleanStopWords(text: string): string {
     return cleanedText.replace(/\s+/g, ' ').trim();
 }
 
+// Distinct, stable colors for speaker labels ("Speaker 1" always gets the first one)
+const SPEAKER_COLORS = [
+    'text-blue-700 bg-blue-50',
+    'text-emerald-700 bg-emerald-50',
+    'text-purple-700 bg-purple-50',
+    'text-amber-700 bg-amber-50',
+    'text-rose-700 bg-rose-50',
+    'text-cyan-700 bg-cyan-50',
+];
+
+function speakerColor(speaker: string): string {
+    const number = parseInt(speaker.replace(/\D/g, ''), 10);
+    return SPEAKER_COLORS[(Number.isNaN(number) ? 0 : number - 1) % SPEAKER_COLORS.length];
+}
+
 // Memoized transcript segment component
 const TranscriptSegment = memo(function TranscriptSegment({
     id,
     timestamp,
     text,
     confidence,
+    speaker,
     isStreaming,
     showConfidence,
 }: {
@@ -76,10 +92,16 @@ const TranscriptSegment = memo(function TranscriptSegment({
     timestamp: number;
     text: string;
     confidence?: number;
+    speaker?: string;
     isStreaming: boolean;
     showConfidence: boolean;
 }) {
     const displayText = cleanStopWords(text) || (text.trim() === '' ? '[Silence]' : text);
+    const speakerTag = speaker ? (
+        <span className={`inline-block text-xs font-medium rounded px-1.5 py-0.5 mb-1 ${speakerColor(speaker)}`}>
+            {speaker}
+        </span>
+    ) : null;
 
     return (
         <div id={`segment-${id}`} className="mb-3">
@@ -97,6 +119,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
                     </TooltipContent>
                 </Tooltip>
                 <div className="flex-1">
+                    {speakerTag}
                     {isStreaming ? (
                         <div className="bg-gray-100 border border-gray-200 rounded-lg px-3 py-2">
                             <p className="text-base text-gray-800 leading-relaxed">{displayText}</p>
@@ -294,6 +317,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         timestamp={segment.timestamp}
                                         text={getDisplayText(segment)}
                                         confidence={segment.confidence}
+                                        speaker={segment.speaker}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
                                     />
@@ -350,6 +374,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         timestamp={segment.timestamp}
                                         text={getDisplayText(segment)}
                                         confidence={segment.confidence}
+                                        speaker={segment.speaker}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
                                     />
