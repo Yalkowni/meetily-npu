@@ -115,3 +115,50 @@ meeting apps do:
 | Detected call with a synthetic GPU source (`MEETILY_SCREEN_TEST_SOURCE=1`) | Video and audio merged, offset 0.8 s, temporary parts removed |
 | `pause_resume_join_and_mux` (ignored test): 3 s, pause 2 s, 3 s | Parts joined, audio merged, no leftovers |
 | Real desktop capture | Tested before the lid was closed: all three encoders produce valid files |
+
+## Speaker names and the voice library
+
+- **Renaming.** Click a speaker label in a meeting's transcript and type a name. Every line
+  from that speaker in the meeting is renamed.
+- **Remembering voices.** Each recording or import saves its speakers' voiceprints
+  (averaged WeSpeaker embeddings) to `speakers.json` in the meeting folder. With "Remember
+  this voice" ticked, the name and voiceprint go into a local voice library (`voices.json`
+  in the app data folder); renaming the same person in later meetings refines it.
+- **Automatic labels.** During a recording, a new speaker whose voice matches a saved one
+  (cosine similarity ≥ 0.5) is labelled by name instead of "Speaker N". Each name is used once
+  per meeting. The match is checked as a speaker appears and again as their voiceprint settles.
+- **Managing.** Settings → Transcription lists remembered voices with a Forget button.
+- **Older meetings** have no saved voiceprints, so renaming only changes the transcript.
+
+## Action items
+
+- **Where they come from.** Parsed from the summary's "Action items", "Next steps",
+  "To-do", "Follow-up" or "Deliverables" section. Handles bullet lists, nested groups,
+  checkboxes, "Owner: task", "**Owner** – task", "by Thursday" deadlines, and the tables that
+  Meetily's own templates ask for (including a Status column).
+- **Checklist.** Shown at the top of the Summary tab; ticks are saved and survive a summary
+  regeneration for items whose text didn't change.
+- **Sharing.** "Copy" gives a Markdown checklist; "Follow-up email" gives a plain-text email
+  with the meeting recap and the open items.
+
+## Ask your meetings
+
+- **Indexing.** Transcripts are split into ~110-word passages that keep speaker turns and
+  timestamps; summaries are split at headings. Passages are embedded with
+  multilingual-e5-small (MIT licence, int8 ONNX, 118 MB, downloaded once with SHA-256 checks)
+  on the CPU and stored in the app database. Only new or changed meetings are re-indexed.
+- **Answering.** The question is embedded, the best passages are picked (at most 4 per
+  meeting, 8 in total), and your configured summary model answers from them, citing sources
+  as [1], [2]… Source cards open the meeting.
+- **Languages.** The embedding model is multilingual: a German question finds an English
+  meeting.
+
+**Tested** (fresh database, two meetings, Core Ultra 9):
+
+| Case | Result |
+|---|---|
+| Index 2 meetings (9 passages), then re-index | 1.1 s; second run re-embeds nothing |
+| Retrieval latency | 4–5 ms per question |
+| "Wo findet das Offsite statt?" | Top result is the (English) offsite meeting |
+| Three questions answered by Qwen3 1.7B on the Intel NPU | All correct, all cited, 1.1–3.7 s each |
+| Action-item parser, voice library, passage splitting | Unit tests (321 app tests pass) |

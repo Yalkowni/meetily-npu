@@ -98,6 +98,9 @@ low-power work.
 | Meeting detection | Settings → Recordings | Notices Zoom/Teams/Meet/Webex/Slack calls by microphone use; asks to record, or records automatically and stops when the call ends |
 | Screen recording | Settings → Recordings | Optional screen video, GPU-encoded (Quick Sync), merged with the meeting audio |
 | Summaries on the NPU | Settings → Summary → built-in AI | "Qwen3 1.7B on NPU": a 7-minute meeting summarized in ~8 s using ~2 CPU-seconds; GPU/CPU fallback |
+| Speaker names | Click a speaker label in a transcript | Rename "Speaker 2" to a name; optionally remember the voice so future recordings label that person automatically (voiceprints stay on the device) |
+| Action items | A meeting's Summary tab | Checklist from the summary's action items, with owners and deadlines; copy as a checklist or as a follow-up email |
+| Ask your meetings | Sidebar → Ask your meetings | Ask in any language; local semantic search over all transcripts and summaries, answered by your summary model with numbered sources |
 
 **How it was tested:** [docs/FORK_FEATURES.md](docs/FORK_FEATURES.md) has the test method and
 results for each feature. Non-Windows builds and the stock CPU path are unchanged.
