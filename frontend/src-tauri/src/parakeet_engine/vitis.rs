@@ -42,7 +42,7 @@ pub const ENCODER_FILE: &str = "encoder-model.amd-npu.onnx";
 pub const ENCODER_CANDIDATES: &[&str] = &[ENCODER_FILE];
 /// Where the graph is published; `MEETILY_AMD_ENCODER_URL` overrides it.
 const ENCODER_URL: &str =
-    "https://github.com/FORK_OWNER/meetily/releases/download/npu-summary-model-v1/encoder-model.amd-npu.onnx";
+    "https://github.com/Yalkowni/meetily-npu/releases/download/models-v1/encoder-model.amd-npu.onnx";
 const ENCODER_BYTES: u64 = 41_765_960;
 const ENCODER_SHA256: &str = "64d4f6eab9c18c43d688cb1e47c379e48a52f290287eb6af1affd68726c9d608";
 

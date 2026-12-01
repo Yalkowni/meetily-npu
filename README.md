@@ -1,3 +1,69 @@
+# Meetily NPU
+
+**Meetily NPU is an unofficial fork of [Meetily](https://github.com/Zackriya-Solutions/meetily),
+the open-source, privacy-first meeting assistant, rebuilt for Windows laptops with an NPU.**
+It is not affiliated with or endorsed by Zackriya Solutions; all credit for Meetily goes to them.
+
+### What is this?
+
+Most new Windows laptops have an **NPU** (neural processing unit): a chip built for AI work
+that uses far less power than the CPU. These are Intel Core Ultra, Snapdragon X and AMD Ryzen
+AI laptops ("AI PCs" / Copilot+ PCs). Stock Meetily ignores it and transcribes on the CPU. On
+a laptop that keeps several cores busy for the whole call, so the fans spin up, the battery
+drains and everything else slows down.
+
+This fork moves the heavy AI work onto the NPU:
+
+- live transcription
+- speaker identification
+- meeting summaries
+
+The CPU stays almost idle. Everything still runs **on your laptop**: no audio, transcript or
+summary leaves it.
+
+It also adds:
+
+- hold-to-dictate in any app
+- automatic detection of Zoom, Teams, Meet, Webex and Slack calls
+- optional screen recording
+- a checklist of action items with a follow-up email
+- naming speakers, with voices remembered
+- "Ask your meetings": questions about past meetings, answered with sources
+
+### How much faster?
+
+Measured on real laptops with the same 7-minute meeting. "Realtime" means how many times
+faster than the audio plays.
+
+| Task | Normal Meetily (CPU) | Meetily NPU | Difference |
+|---|---|---|---|
+| **Live transcription**, Intel Core Ultra 9 | 2.6× realtime, **2,052 CPU-seconds** | 45–53× realtime, **2.2–2.6 CPU-seconds** | ~18× faster, ~800× less CPU work |
+| **Live transcription**, Snapdragon X Elite | 27× realtime, 46 CPU-seconds | 23.5× realtime, **1.95 CPU-seconds** | Same speed, ~24× less CPU work |
+| **Importing a recording**, Snapdragon X Elite | 25× realtime | 65× realtime | ~2.6× faster |
+| **Speaker identification**, per speech segment (Intel) | 267 ms | 4.9 ms | ~55× faster |
+| **Meeting summary**, Intel Core Ultra 9 | 11–22 s | ~8 s, using ~2 CPU-seconds | 1.5–2.5× faster, CPU stays free |
+
+- **Accuracy:** unchanged. The word error rate on 200 test recordings was 1.67% on the NPU and
+  1.63–1.70% on the CPU.
+- **Where the gain shows:** live transcription can't go faster than people speak, so the gain
+  mostly appears as a quiet, cool laptop, not a faster transcript.
+- **Memory:** the NPU uses the laptop's normal RAM, so it saves CPU and battery rather than
+  memory.
+
+| Laptop | Status |
+|---|---|
+| Intel Core Ultra (2024+) | ✅ Tested |
+| Snapdragon X / X Elite | ✅ Tested on X Elite; ARM64 build |
+| Snapdragon X2 | Should work, not tested |
+| AMD Ryzen AI 300 / Max | ⚠️ **Experimental, never tested on AMD hardware**; see [below](#amd-ryzen-ai-experimental-untested) |
+| Anything else | Works on the CPU, as in normal Meetily |
+
+**Download:** [Releases](https://github.com/Yalkowni/meetily-npu/releases) ·
+**Details and test methods:** [About this fork](#about-this-fork-npu-acceleration-and-extras-windows) ·
+Automatic updates are switched off in this fork: new versions appear on the Releases page.
+
+---
+
 <div align="center" style="border-bottom: none">
     <h1>
         <img src="docs/Meetily-6.png" style="border-radius: 10px;" />

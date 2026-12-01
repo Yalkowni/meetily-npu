@@ -289,7 +289,7 @@ fn qnn_summary_model() -> Option<ModelDef> {
 /// overrides it.
 #[cfg(all(windows, feature = "openvino"))]
 const NPU_SUMMARY_MODEL_URL: &str =
-    "https://github.com/FORK_OWNER/meetily/releases/download/npu-summary-model-v1/qwen3-1.7b-npu-int4.ovnpu.tar";
+    "https://github.com/Yalkowni/meetily-npu/releases/download/models-v1/qwen3-1.7b-npu-int4.ovnpu.tar";
 
 /// Qwen3 1.7B for the Intel NPU: INT4 symmetric, group size 128 (the channel-wise variant the
 /// NPU also accepts loses too much accuracy on a 1.7B model and loops), tokenizer without a chat
@@ -313,11 +313,12 @@ fn npu_summary_model() -> ModelDef {
     }
 }
 
-/// Where the AMD NPU model is published (the fork's GitHub release, repackaged unchanged from
-/// `amd/Qwen3-1.7B_rai_1.9.0_npu`). `MEETILY_AMD_SUMMARY_MODEL_URL` overrides it.
+/// Where the AMD NPU model is published: Hugging Face, since the 2.66 GB file is over GitHub's
+/// 2 GB release-file limit (repackaged unchanged from `amd/Qwen3-1.7B_rai_1.9.0_npu`).
+/// `MEETILY_AMD_SUMMARY_MODEL_URL` overrides it.
 #[cfg(all(windows, feature = "openvino"))]
 const AMD_SUMMARY_MODEL_URL: &str =
-    "https://github.com/FORK_OWNER/meetily/releases/download/npu-summary-model-v1/qwen3-1.7b-ryzenai-1.9.rainpu.tar";
+    "https://huggingface.co/Yalkowni/meetily-npu-models/resolve/main/qwen3-1.7b-ryzenai-1.9.rainpu.tar";
 
 /// Qwen3 1.7B for the AMD Ryzen AI NPU (XDNA 2): AMD's own build (AWQ UINT4 weights, BFP16
 /// activations, NPU-only), run by ONNX Runtime GenAI from AMD Ryzen AI Software 1.9, which the
