@@ -5,17 +5,17 @@
 //! depends on the processor the helper is built for:
 //!
 //! - x86_64 (Intel Core Ultra): OpenVINO GenAI, see `openvino.rs`.
-//! - aarch64 (Snapdragon X): ONNX Runtime GenAI with the QNN execution provider, see `ort_genai.rs`.
+//! - aarch64 (Snapdragon X): Qualcomm GenieX with its QAIRT plugin, see `geniex.rs`.
 //!
 //! Runtimes are loaded from the folder this executable lives in (`npu-llm\` in an install).
-//! Models arrive as one uncompressed tar (Meetily's downloader handles single files) and are
-//! unpacked next to it on first use. Meetily formats prompts itself, so the models carry no chat
-//! template of their own (Intel) or are fed pre-formatted text (Snapdragon).
+//! Models arrive as one archive (Meetily's downloader handles single files): a tar for Intel,
+//! Qualcomm's own zip for Snapdragon. They are unpacked next to it on first use. Meetily formats
+//! prompts itself; the helper passes them through unchanged.
 
 #[cfg(not(target_arch = "aarch64"))]
 mod openvino;
 #[cfg(target_arch = "aarch64")]
-mod ort_genai;
+mod geniex;
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -63,15 +63,15 @@ pub trait Backend {
 #[cfg(not(target_arch = "aarch64"))]
 const MAX_RESPONSE: u32 = openvino::MAX_RESPONSE;
 #[cfg(target_arch = "aarch64")]
-const MAX_RESPONSE: u32 = ort_genai::MAX_RESPONSE;
+const MAX_RESPONSE: u32 = geniex::MAX_RESPONSE;
 
 /// Archive suffixes Meetily uses for NPU models; the unpacked folder drops them.
-const MODEL_SUFFIXES: &[&str] = &[".ovnpu.tar", ".qnnnpu.tar", ".tar"];
+const MODEL_SUFFIXES: &[&str] = &[".ovnpu.tar", ".qnnnpu.zip", ".qnnnpu.tar", ".tar", ".zip"];
 /// A file whose presence identifies a complete unpacked model.
 #[cfg(not(target_arch = "aarch64"))]
 const MODEL_MARKER_FILE: &str = "openvino_model.xml";
 #[cfg(target_arch = "aarch64")]
-const MODEL_MARKER_FILE: &str = "genai_config.json";
+const MODEL_MARKER_FILE: &str = "genie_config.json";
 
 #[cfg(windows)]
 pub fn load_library(path: &Path) -> Result<Library> {
@@ -97,7 +97,7 @@ fn load_backend(dir: &Path) -> Result<Box<dyn Backend>> {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        Ok(Box::new(ort_genai::OrtGenAi::load(dir)?))
+        Ok(Box::new(geniex::GenieX::load(dir)?))
     }
 }
 
@@ -122,6 +122,20 @@ fn model_dir(path: &Path) -> Result<PathBuf> {
     eprintln!("npu-llm-helper: unpacking {} ...", path.display());
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
+    if name.ends_with(".zip") {
+        unpack_zip(path, &dir)?;
+    } else {
+        unpack_tar(path, &dir)?;
+    }
+    if !dir.join(MODEL_MARKER_FILE).exists() {
+        bail!("archive {} does not contain a model for this processor", path.display());
+    }
+    std::fs::write(&marker, expected)?;
+    Ok(dir)
+}
+
+/// Flat tar of model files (Intel models, packed by us).
+fn unpack_tar(path: &Path, dir: &Path) -> Result<()> {
     let file = std::fs::File::open(path)?;
     let mut archive = tar::Archive::new(io::BufReader::new(file));
     // Give files the current time: the archive stores 1970 timestamps.
@@ -129,18 +143,34 @@ fn model_dir(path: &Path) -> Result<PathBuf> {
     for entry in archive.entries()? {
         let mut entry = entry?;
         let name = entry.path()?.into_owned();
-        // Flat archive of model files only: refuse anything that could escape the folder.
+        // Model files only: refuse anything that could escape the folder.
         let file_name = name.file_name().ok_or_else(|| anyhow!("bad archive entry {:?}", name))?;
         if name.components().count() != 1 {
             bail!("unexpected archive entry {:?}", name);
         }
         entry.unpack(dir.join(file_name))?;
     }
-    if !dir.join(MODEL_MARKER_FILE).exists() {
-        bail!("archive {} does not contain a model for this processor", path.display());
+    Ok(())
+}
+
+/// Qualcomm AI Hub bundle zip: model files inside one top-level folder, which is dropped.
+fn unpack_zip(path: &Path, dir: &Path) -> Result<()> {
+    let mut archive = zip::ZipArchive::new(io::BufReader::new(std::fs::File::open(path)?))?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        if entry.is_dir() {
+            continue;
+        }
+        // enclosed_name rejects absolute paths and `..`; keep only the file name.
+        let name = entry.enclosed_name().ok_or_else(|| anyhow!("unsafe archive entry {:?}", entry.name()))?;
+        if name.components().count() > 2 {
+            bail!("unexpected archive entry {:?}", name);
+        }
+        let file_name = name.file_name().ok_or_else(|| anyhow!("bad archive entry {:?}", name))?.to_owned();
+        let mut out = std::fs::File::create(dir.join(file_name))?;
+        io::copy(&mut entry, &mut out)?;
     }
-    std::fs::write(&marker, expected)?;
-    Ok(dir)
+    Ok(())
 }
 
 /// Keep only the answer: drop an (empty) reasoning block and a ```markdown fence wrapped around

@@ -774,14 +774,15 @@ impl ModelManager {
         let mut file = fs::File::open(path).await?;
         use tokio::io::AsyncReadExt;
 
-        // NPU models are an uncompressed tar of an OpenVINO IR folder ("ustar" at offset 257).
+        // NPU models: a tar of an OpenVINO IR folder ("ustar" at offset 257) on Intel, Qualcomm's
+        // bundle zip ("PK\x03\x04") on Snapdragon.
         if super::models::is_npu_model_file(path) {
             let mut header = [0u8; 263];
             file.read_exact(&mut header).await?;
-            return if &header[257..262] == b"ustar" {
+            return if &header[257..262] == b"ustar" || header.starts_with(b"PK\x03\x04") {
                 Ok(())
             } else {
-                Err(anyhow!("Invalid NPU model file: not a tar archive"))
+                Err(anyhow!("Invalid NPU model file: not a model archive"))
             };
         }
 

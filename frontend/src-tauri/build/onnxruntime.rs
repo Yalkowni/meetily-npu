@@ -452,6 +452,9 @@ pub(crate) fn stage_archive(archive: &Archive, archive_path: &Path, destination:
             )
         })?;
         let output = destination.join(artifact.output_name);
+        if let Some(parent) = output.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
+        }
         let mut file = File::create(&output)
             .map_err(|error| format!("failed to create {}: {error}", output.display()))?;
         std::io::copy(&mut source, &mut file)

@@ -53,28 +53,37 @@ const GENAI_RUNTIME: &[Archive] = &[Archive {
     ],
 }];
 
-// `qnn` feature (Snapdragon X, aarch64-pc-windows-msvc): ONNX Runtime GenAI for QNN. It runs on
-// the ONNX Runtime 1.24.4 QNN build the speech engine already bundles next to the main exe, which
-// is exactly what GenAI-QNN 0.13.1 is built against, so only the GenAI library itself is staged.
-const GENAI_QNN_RUNTIME: &[Archive] = &[Archive {
-    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntimegenai.qnn/0.13.1/microsoft.ml.onnxruntimegenai.qnn.0.13.1.nupkg",
-    size: 2_353_463,
-    sha256: "4662f68b51ea96da94536d40288ad3a89122225329c28fc19d33d2a660b43ad1",
+// `qnn` feature (Snapdragon X, aarch64-pc-windows-msvc): Qualcomm GenieX 0.12.0 (BSD-3-Clause)
+// with its `qairt` plugin and the QAIRT HTP runtime it ships, for both NPU generations: v73
+// (X Elite / X Plus) and v81 (X2). Runs Qualcomm AI Hub's per-chip LLM bundles. Kept in the SDK's
+// lib/ layout (qairt\ and qairt\htp-files\); separate from the ONNX Runtime QNN copy the speech
+// engine uses. ~72 MB.
+const GENIEX_RUNTIME: &[Archive] = &[Archive {
+    url: "https://github.com/qualcomm/GenieX/releases/download/v0.12.0/geniex-sdk-windows-arm64-v0.12.0.zip",
+    size: 95_866_491,
+    sha256: "0420541ea042b1d4a784b4a363a05c711cd83f871b1acdc44b3f21f093d20cf4",
     artifacts: &[
-        Artifact {
-            archive_path: "runtimes/win-arm64/native/onnxruntime-genai.dll",
-            output_name: "onnxruntime-genai.dll",
-            size: 5_809_224,
-            sha256: "ee2f589014e90ed185624e1fa8dfca5685acfbfb2a7bd0a38cacba1828f5f40a",
-        },
-        Artifact {
-            archive_path: "LICENSE",
-            output_name: "onnxruntime-genai-LICENSE.txt",
-            size: 1_162,
-            sha256: "9906940f61b1f0b533fa7d99baf55178b2808fbe113ea51dfbfad8572ccd5f2b",
-        },
+        Artifact { archive_path: "sdk-windows-arm64/lib/geniex.dll", output_name: "geniex.dll", size: 4_919_808, sha256: "e2cf268322e73addeda1edd5a085b7d6a66bf3cb807ccf6ef9205f2aefd04944" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/geniex_plugin.dll", output_name: "qairt/geniex_plugin.dll", size: 435_200, sha256: "17208781414fa46e5ad96f0f40b21629986874c8a29423169acb1c1e87d6ef25" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/geniex_core.dll", output_name: "qairt/geniex_core.dll", size: 1_169_408, sha256: "ac326dcabde64eae19f1bcbd76f8b6fd360c5c7e667b7e11f0237b0abcfc2e2d" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/geniex-proc.dll", output_name: "qairt/geniex-proc.dll", size: 4_551_680, sha256: "49b8aac8bfc2084ab10c7be81ee9237903857fd519cbe5703d02428f0c1068ca" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/geniex_vlm.dll", output_name: "qairt/geniex_vlm.dll", size: 402_944, sha256: "506e7a5b642df81946378f5ead7d6edb375c5a9fc69e4cecc47603648fc1f119" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/geniex-proc-vision.dll", output_name: "qairt/geniex-proc-vision.dll", size: 561_664, sha256: "98a8ccfdef776f71f6b8406b558b9ae5d8b92771cefb5680dd31b2b2a517d9e4" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/htp-files/QnnHtp.dll", output_name: "qairt/htp-files/QnnHtp.dll", size: 3_716_816, sha256: "b12363877c1b7d0355467f4f16092b21a8ca0b9f5871a71459b5590378699450" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/htp-files/QnnSystem.dll", output_name: "qairt/htp-files/QnnSystem.dll", size: 3_626_192, sha256: "836d9ae9b46f1c217727d6d1c812297b13d2ed1b738de99455a4c742316e74a9" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/htp-files/QnnHtpV73Stub.dll", output_name: "qairt/htp-files/QnnHtpV73Stub.dll", size: 577_744, sha256: "2c1ac50b3d799949e402f40ba7246805877ddd0cbd8f924970c4682cf537f76a" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/htp-files/libQnnHtpV73Skel.so", output_name: "qairt/htp-files/libQnnHtpV73Skel.so", size: 13_018_320, sha256: "4b53a5499d70459814079722dc4b57ba0bd23b915d50b89cdee99266a0624a28" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/htp-files/libQnnHtpV73.so", output_name: "qairt/htp-files/libQnnHtpV73.so", size: 13_448_444, sha256: "f81c233cb0e4fca6d5fac4da33c802c4f9741c794fdb036eef60eac2de99b1be" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/htp-files/libqnnhtpv73.cat", output_name: "qairt/htp-files/libqnnhtpv73.cat", size: 12_216, sha256: "c275fd4293f3d81493b7d23ec546954d77245b6ac96a1be9ee91d19ef9186a8b" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/htp-files/QnnHtpV81Stub.dll", output_name: "qairt/htp-files/QnnHtpV81Stub.dll", size: 577_232, sha256: "b2b0637fccbcfcf13a9d00723deacf5b0270d54bba639318d786ed9afc841ad4" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/htp-files/libQnnHtpV81Skel.so", output_name: "qairt/htp-files/libQnnHtpV81Skel.so", size: 14_198_532, sha256: "e1eeb53f7fe1699fbe842ea2bb495a310ae7ac638c33e1ae42077d48a1ff0764" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/htp-files/libQnnHtpV81.so", output_name: "qairt/htp-files/libQnnHtpV81.so", size: 14_630_488, sha256: "5f521f597f749d230c09bd4e3599520eeabea0078964557cd06fffb5ffc226e7" },
+        Artifact { archive_path: "sdk-windows-arm64/lib/qairt/htp-files/libqnnhtpv81.cat", output_name: "qairt/htp-files/libqnnhtpv81.cat", size: 12_213, sha256: "744c1e21b5dbd6bd7ca1f5054a5c3ec81d7b495afd6be60e699b920757b7b372" },
     ],
 }];
+
+/// GenieX's BSD-3-Clause license, which must accompany redistributed binaries.
+const GENIEX_LICENSE: &str = include_str!("geniex-LICENSE.txt");
 
 const PLACEHOLDER: &str = "README.txt";
 
@@ -92,7 +101,8 @@ pub fn ensure_npu_llm_runtime() {
     let (runtime, name) = if env::var_os("CARGO_FEATURE_OPENVINO").is_some() {
         (GENAI_RUNTIME, "OpenVINO GenAI")
     } else if env::var_os("CARGO_FEATURE_QNN").is_some() {
-        (GENAI_QNN_RUNTIME, "ONNX Runtime GenAI (QNN)")
+        let _ = fs::write(destination.join("geniex-LICENSE.txt"), GENIEX_LICENSE);
+        (GENIEX_RUNTIME, "Qualcomm GenieX (QAIRT)")
     } else {
         let _ = fs::write(
             destination.join(PLACEHOLDER),

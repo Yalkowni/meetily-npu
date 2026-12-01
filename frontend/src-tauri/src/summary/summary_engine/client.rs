@@ -373,7 +373,7 @@ mod npu_end_to_end {
             let started = std::time::Instant::now();
             let text = super::generate_with_builtin(
                 &app_data,
-                if cfg!(feature = "qnn") { "qwen2.5:1.5b-qnn" } else { "qwen3:1.7b-npu" },
+                if cfg!(feature = "qnn") { "qwen3:1.7b-qnn" } else { "qwen3:1.7b-npu" },
                 "You are a meeting assistant. Write concise, factual Markdown.",
                 &format!("Summarize this meeting with sections Summary, Key decisions, Action items (owner: task, deadline).\n\n{}", transcript),
                 None,

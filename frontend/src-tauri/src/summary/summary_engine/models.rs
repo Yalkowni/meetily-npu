@@ -219,22 +219,18 @@ pub fn get_available_models() -> Vec<ModelDef> {
     ];
     #[cfg(all(windows, feature = "openvino"))]
     models.push(npu_summary_model());
-    // The model's QNN context binaries are compiled for the X Elite / X Plus NPU (HTP v73).
-    // Qualcomm does not guarantee them on X2 (v81), so X2 machines keep the CPU summarizers.
+    // Qualcomm compiles its NPU bundles per chip generation; offer the one for this machine.
     #[cfg(all(windows, feature = "qnn"))]
-    if crate::parakeet_engine::qnn::soc_generation() == Some(crate::parakeet_engine::qnn::SocGeneration::X)
-        || std::env::var_os("MEETILY_QNN_SUMMARY_ANY_SOC").is_some_and(|v| v == "1")
-    {
-        models.push(qnn_summary_model());
+    if let Some(model) = qnn_summary_model() {
+        models.push(model);
     }
     models
 }
 
 /// File suffix of Intel NPU models (an uncompressed tar of an OpenVINO IR folder).
 pub const NPU_MODEL_SUFFIX: &str = ".ovnpu.tar";
-/// File suffix of Snapdragon NPU models (an uncompressed tar of an ONNX Runtime GenAI folder
-/// with QNN context binaries).
-pub const QNN_MODEL_SUFFIX: &str = ".qnnnpu.tar";
+/// File suffix of Snapdragon NPU models (Qualcomm AI Hub's GenieX/QAIRT bundle zip).
+pub const QNN_MODEL_SUFFIX: &str = ".qnnnpu.zip";
 
 /// NPU models are run by `npu-llm-helper` instead of `llama-helper`.
 pub fn is_npu_model_file(path: &std::path::Path) -> bool {
@@ -242,30 +238,44 @@ pub fn is_npu_model_file(path: &std::path::Path) -> bool {
     name.ends_with(NPU_MODEL_SUFFIX) || name.ends_with(QNN_MODEL_SUFFIX)
 }
 
-/// Where the Snapdragon NPU model is published (the fork's GitHub release).
-/// `MEETILY_QNN_SUMMARY_MODEL_URL` overrides it.
+/// Qualcomm AI Hub's published Qwen3-1.7B bundles (Apache-2.0, w4a16, QAIRT 2.51, 4096-token
+/// context), downloaded directly from Qualcomm. `MEETILY_QNN_SUMMARY_MODEL_URL` overrides it.
 #[cfg(all(windows, feature = "qnn"))]
-const QNN_SUMMARY_MODEL_URL: &str =
-    "https://github.com/FORK_OWNER/meetily/releases/download/npu-summary-model-v1/qwen2.5-1.5b-instruct-qnn.qnnnpu.tar";
+const QNN_BUNDLE_BASE: &str =
+    "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/qwen3_1_7b/releases/v0.67.0";
 
-/// Qwen2.5 1.5B Instruct for the Snapdragon X Elite/X Plus Hexagon NPU (HTP v73): llmware's
-/// ONNX Runtime GenAI build (Apache-2.0, int4, QNN context binaries compiled for SC8380XP). The
-/// transformer runs on the NPU, embeddings and LM head on the CPU. Snapdragon X2 needs binaries
-/// compiled for HTP v81 and is not offered there (see get_available_models).
+/// Qwen3 1.7B on the Snapdragon NPU (the same model as the Intel NPU summarizer), run by GenieX's
+/// QAIRT plugin. Qualcomm publishes one bundle per NPU generation: X Elite / X Plus (Hexagon v73)
+/// and X2 (v81). Qualcomm measures ~23-39 tokens/s on X Elite and ~46-65 on X2 Elite.
+/// `MEETILY_QNN_SUMMARY_SOC=x|x2` forces a bundle (testing).
 #[cfg(all(windows, feature = "qnn"))]
-fn qnn_summary_model() -> ModelDef {
-    ModelDef {
-        name: "qwen2.5:1.5b-qnn".to_string(),
-        display_name: "Qwen2.5 1.5B on Snapdragon NPU (Fast, low power)".to_string(),
-        gguf_file: format!("qwen2.5-1.5b-instruct-qnn{}", QNN_MODEL_SUFFIX),
-        template: "chatml".to_string(),
-        download_url: std::env::var("MEETILY_QNN_SUMMARY_MODEL_URL").unwrap_or_else(|_| QNN_SUMMARY_MODEL_URL.to_string()),
-        size_mb: 968,
-        context_size: 3072,
+fn qnn_summary_model() -> Option<ModelDef> {
+    use crate::parakeet_engine::qnn::{soc_generation, SocGeneration};
+    let generation = match std::env::var("MEETILY_QNN_SUMMARY_SOC").as_deref() {
+        Ok("x") => Some(SocGeneration::X),
+        Ok("x2") => Some(SocGeneration::X2),
+        _ => soc_generation(),
+    }?;
+    let (chip, label, size_bytes) = match generation {
+        SocGeneration::X => ("x_elite", "Snapdragon X Elite / X Plus", 1_537_998_426_u64),
+        SocGeneration::X2 => ("x2_elite", "Snapdragon X2", 1_541_856_851_u64),
+    };
+    Some(ModelDef {
+        name: "qwen3:1.7b-qnn".to_string(),
+        display_name: "Qwen3 1.7B on Snapdragon NPU (Fast, low power)".to_string(),
+        gguf_file: format!("qwen3-1.7b-{}{}", chip.replace('_', "-"), QNN_MODEL_SUFFIX),
+        // Same ChatML layout with an empty reasoning block as the other Qwen3 models.
+        template: "qwen3.5_nonthinking".to_string(),
+        download_url: std::env::var("MEETILY_QNN_SUMMARY_MODEL_URL").unwrap_or_else(|_| {
+            format!("{}/qwen3_1_7b-geniex_qairt-w4a16-qualcomm_snapdragon_{}.zip", QNN_BUNDLE_BASE, chip)
+        }),
+        size_mb: size_bytes / (1024 * 1024),
+        // The bundle's KV cache holds 4096 tokens; leave room for instructions and the answer.
+        context_size: 2560,
         layer_count: 28,
         sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
-        description: "Runs on the Snapdragon X Elite / X Plus NPU: summarizes a meeting while the CPU stays idle.".to_string(),
-    }
+        description: format!("Runs on the {} NPU: summarizes a meeting while the CPU stays idle.", label),
+    })
 }
 
 /// Where the NPU model is published (the fork's GitHub release). `MEETILY_NPU_SUMMARY_MODEL_URL`
