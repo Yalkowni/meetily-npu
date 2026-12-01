@@ -129,6 +129,45 @@ model list, in `openvino` builds only.
 - **Qwen3 thinking.** The model is used in non-thinking mode (an empty `<think>` block in the
   template).
 
+## AMD Ryzen AI (experimental, NOT tested on AMD hardware)
+
+Written without a Ryzen AI laptop; see the README for what was and was not verified. Design:
+
+- **Runtime choice (x64 build, one installer for Intel and AMD).** `npu_platform.rs` classifies
+  the processor ("AMD Ryzen AI ..." = XDNA 2). On such a laptop with AMD Ryzen AI Software
+  installed (`%RYZEN_AI_INSTALLATION_PATH%\deployment`, or `MEETILY_RYZENAI_DIR`), the app loads
+  AMD's `onnxruntime.dll` instead of the bundled one, because AMD's VitisAI provider only works
+  with AMD's ONNX Runtime build. It first loads the DLL and checks for ONNX Runtime API 22 (the
+  `ort` crate's requirement); otherwise it keeps the bundled runtime. `MEETILY_AMD_NPU=0`
+  disables this.
+- **Speech (`parakeet_engine/vitis.rs`).** It follows AMD's Parakeet-TDT demo
+  (RyzenAI-SW/Demos/ASR/Parakeet-TDT; AMD reports 26-43x realtime on Strix):
+  - **Model:** the same FP32 encoder, with the 24 depthwise-conv `Pad` ops folded into their
+    `Conv` and the input fixed to `[1, 128, 2992]`. That is a 41.8 MB graph file
+    (`encoder-model.amd-npu.onnx`, sha256 `64d4f6ea...d608`) that reads the existing
+    `encoder-model.onnx.data`. It is made by `scripts/amd/make_amd_encoder.py`.
+  - **Check:** on the CPU it matches the original (max |diff| 2.8e-6 on a full window, 3.5e-7 on
+    a padded short input; identical lengths).
+  - **Compiler settings:** VAIML `optimize_level` 3, as in AMD's config.
+  - **Background compile:** AMD's first compile takes ~15-30 min, so it runs on a background
+    thread while the CPU transcribes. A marker keyed to the runtime folder records success.
+- **Summaries (`npu-llm-helper/src/oga.rs`).**
+  - **Runtime:** ONNX Runtime GenAI through its C API, using only functions present in 0.6-0.18.
+  - **Model:** AMD's `amd/Qwen3-1.7B_rai_1.9.0_npu` (AWQ UINT4, BFP16 activations, NPU-only),
+    repackaged unchanged as `.rainpu.tar`.
+  - **Check:** the helper's backend ran end to end with the CPU builds of ONNX Runtime GenAI
+    0.14.1 and 0.18.0 and a CPU Qwen3-1.7B INT4 model.
+  - **Version clue:** 0.14 rejects the newer `genai_config.json` keys that AMD's 1.9 model also
+    uses, so Ryzen AI 1.9 must ship a newer ONNX Runtime GenAI.
+- **Speaker identification** stays on the CPU on AMD: the NPU runs one model at a time.
+- **Open questions only an AMD laptop can answer:**
+  - Does the 30 s window compile (AMD's demo uses 15 s)?
+  - BF16 accuracy (WER) against FP16 on Intel.
+  - Compile time and memory.
+  - Speed of speech and summaries.
+  - Whether a 3,072-token summary prompt fits AMD's limits.
+  - Whether Strix Halo works (AMD lists "compatibility issues").
+
 ## How it works
 
 - **One static window.** The NPU needs fixed tensor shapes. Every speech segment is

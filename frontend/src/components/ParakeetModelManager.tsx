@@ -501,6 +501,17 @@ const DEVICE_TEXT: Record<
     names: { npu: 'Snapdragon NPU', gpu: 'GPU', cpu: 'CPU' },
     npuModel: 'Snapdragon NPU',
     unavailable: 'NPU unavailable'
+  },
+  // Experimental, untested on AMD hardware.
+  amd: {
+    options: [
+      { value: 'auto', label: 'Auto', hint: 'AMD NPU (experimental) when ready, otherwise CPU' },
+      { value: 'npu', label: 'NPU', hint: 'Prefer the AMD Ryzen AI NPU (experimental; falls back to CPU)' },
+      { value: 'cpu', label: 'CPU', hint: 'Always run on the CPU' }
+    ],
+    names: { npu: 'AMD NPU (experimental)', gpu: 'GPU', cpu: 'CPU' },
+    npuModel: 'AMD NPU (experimental)',
+    unavailable: 'NPU unavailable'
   }
 };
 

@@ -27,7 +27,8 @@ export type CancelDownloadOutcome = 'cancelled' | 'pending';
 // the Snapdragon NPU an ARM64 Windows build with the `qnn` feature)
 export type ParakeetDevicePreference = 'auto' | 'npu' | 'cpu';
 export type ParakeetEncoderDevice = 'cpu' | 'npu' | 'gpu';
-export type ParakeetAcceleratorVendor = 'intel' | 'snapdragon';
+// 'amd' (Ryzen AI) is experimental and untested on AMD hardware.
+export type ParakeetAcceleratorVendor = 'intel' | 'snapdragon' | 'amd';
 
 export interface ParakeetDeviceStatus {
   accelerator_supported: boolean;
@@ -146,6 +147,14 @@ const SNAPDRAGON_DISPLAY_OVERRIDES: Record<string, Partial<ModelDisplayInfo>> = 
   }
 };
 
+// AMD Ryzen AI (experimental, untested on AMD hardware): same NPU model, AMD wording.
+const AMD_DISPLAY_OVERRIDES: Record<string, Partial<ModelDisplayInfo>> = {
+  'parakeet-tdt-0.6b-v3-npu': {
+    friendlyName: 'AMD NPU (experimental)',
+    tagline: 'Experimental: runs on the AMD Ryzen AI NPU • needs AMD Ryzen AI Software'
+  }
+};
+
 // Set from the backend's device status; Intel wording is the default.
 let acceleratorVendor: ParakeetAcceleratorVendor = 'intel';
 
@@ -163,7 +172,10 @@ export function getModelDisplayName(modelName: string): string {
 export function getModelDisplayInfo(modelName: string): ModelDisplayInfo | null {
   const info = MODEL_DISPLAY_CONFIG[modelName];
   if (!info) return null;
-  const override = acceleratorVendor === 'snapdragon' ? SNAPDRAGON_DISPLAY_OVERRIDES[modelName] : undefined;
+  const override =
+    acceleratorVendor === 'snapdragon' ? SNAPDRAGON_DISPLAY_OVERRIDES[modelName]
+    : acceleratorVendor === 'amd' ? AMD_DISPLAY_OVERRIDES[modelName]
+    : undefined;
   return override ? { ...info, ...override } : info;
 }
 

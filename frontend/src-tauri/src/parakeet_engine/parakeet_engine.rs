@@ -182,6 +182,17 @@ const PARAKEET_V2_INT8_SPEC: ModelSpec = ModelSpec {
     artifacts: PARAKEET_V2_ARTIFACTS,
 };
 
+/// Accelerator vendor for the settings UI: Snapdragon (ARM64), Intel or AMD (x64, by processor;
+/// AMD is experimental), or none.
+fn accelerator_vendor() -> Option<&'static str> {
+    #[cfg(parakeet_qnn)]
+    return Some("snapdragon");
+    #[cfg(parakeet_openvino)]
+    return Some(super::x64::vendor());
+    #[cfg(not(parakeet_accel))]
+    return None;
+}
+
 fn find_model_spec(model_name: &str) -> Option<&'static ModelSpec> {
     PARAKEET_MODEL_SPECS
         .iter()
@@ -600,13 +611,7 @@ impl ParakeetEngine {
         let model = self.current_model.read().await;
         DeviceStatus {
             accelerator_supported: cfg!(parakeet_accel),
-            accelerator_vendor: if cfg!(parakeet_qnn) {
-                Some("snapdragon")
-            } else if cfg!(parakeet_openvino) {
-                Some("intel")
-            } else {
-                None
-            },
+            accelerator_vendor: accelerator_vendor(),
             preference: *self.device_preference.read().await,
             active_device: model.as_ref().map(|model| model.encoder_device()),
             fallback_reason: model

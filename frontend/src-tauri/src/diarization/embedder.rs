@@ -34,8 +34,10 @@ impl SpeakerEmbedder {
     pub fn new(model_path: &Path, prefer_accelerator: bool) -> Result<Self> {
         crate::ensure_onnx_runtime_available()?;
 
+        // On AMD's ONNX Runtime (Ryzen AI laptops) there is no OpenVINO, and AMD's NPU runs one
+        // model at a time (the speech encoder), so the speaker model stays on the CPU.
         #[cfg(all(windows, feature = "openvino"))]
-        if prefer_accelerator {
+        if prefer_accelerator && crate::npu_platform::amd_npu_runtime().is_none() {
             match Self::accelerated_session(model_path) {
                 Ok(session) => {
                     log::info!("Speaker embedding model running on NPU");

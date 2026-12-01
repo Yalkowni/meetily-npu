@@ -14,9 +14,11 @@
 //! once as an ORT "EP context" model (a small ONNX that references the compiled blob),
 //! which later loads in about a second.
 //!
-//! Exactly one backend is compiled in (`backend` below); it supplies the execution
-//! provider, the devices to try, the cache directory and the runtime tag:
-//! - `openvino` (x64 Windows, `openvino` feature): Intel NPU, then Intel GPU.
+//! One backend family is compiled in (`backend` below); it supplies the execution provider,
+//! the devices to try, the cache directory and the runtime tag:
+//! - x64 Windows (`openvino` feature), chosen at run time by `x64.rs`: Intel NPU, then Intel GPU
+//!   (OpenVINO); or the AMD Ryzen AI NPU (VitisAI, EXPERIMENTAL and untested on AMD hardware)
+//!   when the app runs on AMD's ONNX Runtime.
 //! - `qnn` (ARM64 Windows, `qnn` feature): Qualcomm Hexagon NPU (HTP backend), Snapdragon X
 //!   and X2 only (older chips are skipped by `hardware_check`).
 
@@ -36,9 +38,47 @@ use super::model::ParakeetError;
 compile_error!("the `openvino` and `qnn` Parakeet backends are mutually exclusive");
 
 #[cfg(parakeet_openvino)]
-pub use super::openvino as backend;
+use super::x64 as backend;
+
+/// The Snapdragon backend through the same interface as `x64`.
 #[cfg(parakeet_qnn)]
-pub use super::qnn as backend;
+mod backend {
+    use std::path::{Path, PathBuf};
+
+    use ort::session::Session;
+
+    use super::super::model::ParakeetError;
+    use super::super::qnn;
+    use super::AccelDevice;
+
+    pub fn devices() -> &'static [AccelDevice] {
+        qnn::DEVICES
+    }
+    pub fn hardware_check() -> Result<(), String> {
+        qnn::hardware_check()
+    }
+    pub fn cache_dir_name() -> &'static str {
+        qnn::CACHE_DIR
+    }
+    pub fn find_encoder(model_dir: &Path) -> Option<PathBuf> {
+        qnn::ENCODER_CANDIDATES.iter().map(|name| model_dir.join(name)).find(|path| path.exists())
+    }
+    pub fn device_name(device: AccelDevice) -> &'static str {
+        qnn::device_name(device)
+    }
+    pub fn runtime_tag() -> &'static str {
+        qnn::RUNTIME_TAG
+    }
+    pub fn create_session_directly(_: AccelDevice, _: &Path, _: &Path) -> Option<Result<Session, ParakeetError>> {
+        None
+    }
+    pub fn session_builder(
+        device: AccelDevice,
+        compile: bool,
+    ) -> Result<ort::session::builder::SessionBuilder, ParakeetError> {
+        qnn::session_builder(device, compile)
+    }
+}
 
 /// Fixed encoder input length in mel frames (10 ms hop): ~29.9 s of audio, a multiple of
 /// the encoder's 8x subsampling.
@@ -55,7 +95,7 @@ pub enum AccelDevice {
 
 /// Accelerators to try, best first.
 pub fn devices() -> &'static [AccelDevice] {
-    backend::DEVICES
+    backend::devices()
 }
 
 /// `Err(reason)` when this machine must not try the accelerator at all (Snapdragon builds
@@ -67,14 +107,11 @@ pub fn hardware_check() -> Result<(), String> {
 /// Subdirectory of the model directory holding compiled encoders, so deleting the model
 /// removes them too.
 pub fn cache_dir(model_dir: &Path) -> PathBuf {
-    model_dir.join(backend::CACHE_DIR)
+    model_dir.join(backend::cache_dir_name())
 }
 
 pub fn find_encoder(model_dir: &Path) -> Option<PathBuf> {
-    backend::ENCODER_CANDIDATES
-        .iter()
-        .map(|name| model_dir.join(name))
-        .find(|path| path.exists())
+    backend::find_encoder(model_dir)
 }
 
 /// Create an encoder session on `device`, loading or creating the compiled EP-context
@@ -86,6 +123,10 @@ pub fn create_encoder_session(
     cache_dir: &Path,
 ) -> Result<Session, ParakeetError> {
     fs::create_dir_all(cache_dir)?;
+    // Backends with their own compiled cache (AMD VitisAI) skip the EP-context flow.
+    if let Some(result) = backend::create_session_directly(device, encoder_path, cache_dir) {
+        return result;
+    }
     let context_path = cache_dir.join(context_file_name(device, encoder_path)?);
 
     if context_path.exists() {
@@ -137,13 +178,19 @@ pub fn create_encoder_session(
 
 fn load_context(device: AccelDevice, context_path: &Path) -> Result<Session, ParakeetError> {
     let mut session = backend::session_builder(device, false)?.commit_from_file(context_path)?;
+    smoke_test(&mut session)?;
+    Ok(session)
+}
+
+/// Run one full window, so a device that registers but cannot execute the model fails here.
+pub(super) fn smoke_test(session: &mut Session) -> Result<(), ParakeetError> {
     let audio = Array3::<f32>::zeros((1, 128, WINDOW_FRAMES));
     let length = Array1::<i64>::from_vec(vec![WINDOW_FRAMES as i64]);
     session.run(inputs![
         "audio_signal" => TensorRef::from_array_view(audio.view())?,
         "length" => TensorRef::from_array_view(length.view())?,
     ])?;
-    Ok(session)
+    Ok(())
 }
 
 /// The context name encodes everything the compiled blob depends on except the driver,
@@ -164,7 +211,7 @@ fn context_file_name(device: AccelDevice, encoder_path: &Path) -> Result<String,
         stem,
         backend::device_name(device).to_lowercase(),
         WINDOW_FRAMES,
-        backend::RUNTIME_TAG,
+        backend::runtime_tag(),
         metadata.len(),
         modified
     ))

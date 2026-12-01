@@ -80,6 +80,11 @@ pub enum ParakeetError {
     TensorShape(String),
     #[error("ONNX Runtime unavailable: {0}")]
     RuntimeUnavailable(String),
+    /// The accelerator is not ready yet (e.g. a one-time background compile); the message is
+    /// shown to the user as the reason the CPU is used.
+    #[cfg_attr(not(parakeet_openvino), allow(dead_code))]
+    #[error("{0}")]
+    AcceleratorNotReady(String),
 }
 
 pub struct ParakeetModel {
@@ -787,6 +792,11 @@ mod device_benchmark {
         if let Some(dir) = Path::new(&runtime).parent() {
             super::super::qnn::set_runtime_dir(dir.to_path_buf());
         }
+        // Same runtime choice as the app (AMD's ONNX Runtime on a Ryzen AI laptop with Ryzen AI
+        // Software; MEETILY_NPU_VENDOR/MEETILY_RYZENAI_DIR simulate one).
+        #[cfg(parakeet_openvino)]
+        let runtime = crate::npu_platform::select_onnx_runtime(Path::new(&runtime)).to_string_lossy().into_owned();
+        println!("RESULT runtime={}", runtime);
         ort::init_from(runtime).with_telemetry(false).commit().expect("load ONNX Runtime");
 
         let samples = crate::audio::decoder::decode_audio_file(Path::new(&audio))

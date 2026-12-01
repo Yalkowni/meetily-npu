@@ -85,10 +85,7 @@ low-power work.
   1.63% word error rate.
 - **Snapdragon X Elite.** The Hexagon NPU encodes a 30 s window in 250 ms (CPU: 6.1 s), with
   an identical transcript.
-- **AMD Ryzen AI: experimental and untested.** Support for the AMD NPU (Ryzen AI 300, Ryzen
-  AI Max and newer) is being written without access to an AMD laptop, so it has **not been
-  run on real AMD hardware**. AMD laptops fall back to the CPU, which works as in upstream
-  Meetily. Reports from Ryzen AI owners are very welcome.
+- **AMD Ryzen AI: experimental and untested.** See [AMD Ryzen AI (experimental)](#amd-ryzen-ai-experimental-untested) below.
 - **Dead ends.** Short or stitched windows lost words; the int8 model doesn't compile for
   the NPU. That's why the design uses one padded 30 s window with an FP16 encoder.
 
@@ -108,6 +105,44 @@ low-power work.
 
 **How it was tested:** [docs/FORK_FEATURES.md](docs/FORK_FEATURES.md) has the test method and
 results for each feature. Non-Windows builds and the stock CPU path are unchanged.
+
+### AMD Ryzen AI (experimental, untested)
+
+> **⚠️ Not tested on AMD hardware.** This support was written without access to a Ryzen AI
+> laptop. It follows AMD's own published recipe for this speech model, and every step that
+> could be checked on an Intel PC was, but it has **never run on a real AMD NPU**. It may not
+> work. If it fails, Meetily falls back to the CPU, which works as in upstream Meetily.
+> Reports from Ryzen AI owners (it worked / it failed, plus the log) are very welcome.
+
+**Which laptops:** Ryzen AI 300 ("Strix Point", "Krackan Point"), Ryzen AI Max ("Strix Halo")
+and newer, i.e. processors named "AMD Ryzen AI …". The 2023 Ryzen 7040/8040 chips are not
+supported and use the CPU.
+
+**What you need:** [AMD Ryzen AI Software 1.9](https://ryzenai.docs.amd.com/en/latest/inst.html)
+(free from AMD) and a current AMD NPU driver. Meetily does not bundle AMD's runtime, because its
+licence doesn't allow bundling it in an MIT installer; it uses your installed copy.
+
+**What it does when it works:**
+
+| Feature | On AMD | Notes |
+|---|---|---|
+| Speech (Parakeet NPU model) | AMD NPU through AMD's VitisAI runtime | The first use compiles the model for the NPU in the background, about 15–30 min by AMD's figures; transcription uses the CPU until then (slower: the NPU model's CPU fallback is the full-precision encoder) |
+| Summaries | "Qwen3 1.7B on AMD NPU (Experimental)", AMD's own NPU build of the model | Prompts are kept to 3,072 tokens; longer meetings are summarized in parts |
+| Speaker identification | CPU | AMD's NPU runs one model at a time, and speech has priority |
+
+**What was tested (on an Intel PC):**
+
+- **Speech model:** the AMD version of the model was built with AMD's published fix and gives
+  the same output as the original on the CPU (maximum difference 0.0000028).
+- **Summaries:** the code runs end to end with the CPU build of AMD's summary runtime, versions
+  0.14 and 0.18, producing correct summaries.
+- **Fallbacks:** an AMD laptop was simulated without AMD's software and with a broken AMD
+  install. Both fell back to the CPU with a clear message.
+- **Intel and Snapdragon:** both still pass their NPU tests.
+
+**Not tested:** anything on a real AMD NPU, including speed, accuracy at AMD's lower precision
+(BF16), memory use and the compile time. The AMD runtime versions and driver needs come from
+AMD's documentation, not from testing.
 
 ## Introduction
 

@@ -29,6 +29,11 @@ pub mod commands;
 pub mod accel;
 #[cfg(parakeet_openvino)]
 pub mod openvino;
+/// AMD Ryzen AI NPU (EXPERIMENTAL, untested on AMD hardware).
+#[cfg(parakeet_openvino)]
+pub mod vitis;
+#[cfg(parakeet_openvino)]
+pub mod x64;
 #[cfg(parakeet_qnn)]
 pub mod qnn;
 

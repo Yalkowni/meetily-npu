@@ -608,6 +608,10 @@ pub fn run() {
                 tauri::path::BaseDirectory::Resource,
             ) {
                 Ok(runtime_path) => {
+                    // x64: on a Ryzen AI laptop with AMD Ryzen AI Software, use AMD's ONNX Runtime
+                    // so the AMD NPU can run the encoder (EXPERIMENTAL, untested on AMD hardware).
+                    #[cfg(parakeet_openvino)]
+                    let runtime_path = npu_platform::select_onnx_runtime(&runtime_path);
                     // The QNN EP loads QnnHtp.dll by absolute path from the bundled runtime.
                     #[cfg(parakeet_qnn)]
                     if let Some(dir) = runtime_path.parent() {
