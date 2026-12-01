@@ -132,6 +132,13 @@ pub enum SocGeneration {
 /// 7c, 8c, Microsoft SQ1-SQ3) carry older Hexagon DSPs that the bundled HTP libraries do
 /// not target, and anything unrecognized is treated the same way.
 ///
+/// HTP architectures (Qualcomm QNN "Supported Snapdragon devices" table, docs.qualcomm.com
+/// 80-63442-10): SC8380XP (X Elite/Plus) = V73, SC8480XP (X2) = V81, SC8280X (8cx Gen 3,
+/// SQ3) = V68; 8cx Gen 1/2, 8c, 7c, SQ1/SQ2 have no HTP. The bundled runtime ships the V73 and
+/// V81 stub/skel only. ORT's QNN EP exposes no SoC/arch query (QnnDevice_getPlatformInfo is
+/// internal to it), hence the processor-name allowlist; a misdetected chip still falls back
+/// to CPU when the session fails.
+///
 /// Known formats: "Snapdragon(R) X Elite - X1E78100 - Qualcomm(R) Oryon(TM) CPU",
 /// "Snapdragon(R) X 12-core X1E80100 @ 3.40 GHz" (Surface), "Snapdragon(R) X Plus -
 /// X1P64100 - ...", "Snapdragon(R) X2 Elite Extreme - X2E96100 - ...". Part numbers are
@@ -270,6 +277,12 @@ mod tests {
             ("Snapdragon(R) X2 Elite - X2E-88-100", x2),
             ("Snapdragon(R) X2 Plus - X2P64100", x2),
             ("Snapdragon(R) X2 Elite", x2),
+            // Real strings (PassMark / Novabench listings, some truncated by the site).
+            ("Snapdragon(R) X Plus - X1P64100 - Qualcomm(R) Oryon(TM) CPU", x),
+            ("Snapdragon X - X126100 - Qualcomm Oryon", x),
+            ("Snapdragon(R) X2 Elite - X2E88100 - Qualcomm Oryo", x2),
+            ("Snapdragon(R) X2 Elite - X2E80100 - Qualcomm Oryo", x2),
+            ("Snapdragon (TM) 8cx @ 2.84 GHz", None),
             ("Snapdragon (TM) 8cx Gen 3 @ 3.0 GHz", None),
             ("Snapdragon(TM) 8cx Gen 2 @ 3.15 GHz", None),
             ("Microsoft SQ3 @ 3.0 GHz", None),
