@@ -11,6 +11,7 @@ use std::{
 use std::os::windows::fs::MetadataExt;
 
 const WINDOWS_X64_TARGET: &str = "x86_64-pc-windows-msvc";
+const WINDOWS_ARM64_TARGET: &str = "aarch64-pc-windows-msvc";
 
 struct Archive {
     url: &'static str,
@@ -160,18 +161,163 @@ const OPENVINO_RUNTIME: &[Archive] = &[
     },
 ];
 
-fn selected_runtime() -> &'static [Archive] {
-    if env::var_os("CARGO_FEATURE_OPENVINO").is_some() {
-        OPENVINO_RUNTIME
-    } else {
-        CPU_RUNTIME
+// Windows ARM64 without the `qnn` feature: the same official 1.22.0 package as x64.
+const CPU_RUNTIME_ARM64: &[Archive] = &[Archive {
+    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.22.0/microsoft.ml.onnxruntime.1.22.0.nupkg",
+    size: 121_402_697,
+    sha256: "d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a",
+    artifacts: &[
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/onnxruntime.dll",
+            output_name: "onnxruntime.dll",
+            size: 12_679_728,
+            sha256: "79281671a386ed1baab9dbdbb09fe55f99577011472e9526cf9d0b468bb6bcc7",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/onnxruntime_providers_shared.dll",
+            output_name: "onnxruntime_providers_shared.dll",
+            size: 21_048,
+            sha256: "e80bf226d099fc040f4f18b5d65aa1ae33bcb3f5821f9570b866c4a64e410c83",
+        },
+        Artifact {
+            archive_path: "LICENSE",
+            output_name: "onnxruntime-LICENSE.txt",
+            size: 1_094,
+            sha256: "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+        },
+    ],
+}];
+
+// `qnn` feature (Windows ARM64): ONNX Runtime with the QNN execution provider (Qualcomm
+// Hexagon NPU). The official package bundles the matching QNN SDK libraries (QNN 2.42.0
+// for ORT 1.24.4); a compiled HTP context is tied to that SDK, so bump RUNTIME_TAG in
+// src/parakeet_engine/qnn.rs together with this pin. Staged: the HTP backend, its graph
+// compiler (QnnHtpPrepare, needed for the one-time on-device compile), QnnSystem (context
+// binaries), and the stub/skel/catalog for Hexagon v73 (Snapdragon X Elite/Plus) and v81
+// (Snapdragon X2). The QNN CPU/GPU backends are left out.
+const QNN_RUNTIME: &[Archive] = &[Archive {
+    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.qnn/1.24.4/microsoft.ml.onnxruntime.qnn.1.24.4.nupkg",
+    size: 96_584_324,
+    sha256: "e4d6eabb9e503d4f3c78494fc9400f02509b2ee315d9f707644a174ece8da17f",
+    artifacts: &[
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/onnxruntime.dll",
+            output_name: "onnxruntime.dll",
+            size: 31_656_984,
+            sha256: "b9cd2d115383d964e9842f4e2ba54fa15acee01aa9b2cac5d384523b81328a58",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/onnxruntime_providers_shared.dll",
+            output_name: "onnxruntime_providers_shared.dll",
+            size: 41_504,
+            sha256: "e6609e50306d9395dfae4f0c3e616bb8152da7211b0048dde4dd7f188690d358",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/onnxruntime_providers_qnn.dll",
+            output_name: "onnxruntime_providers_qnn.dll",
+            size: 5_099_592,
+            sha256: "43029629bb3b35fe98d92fa32e8fcd9960510f3a64ff11e706101b57590734f0",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/QnnHtp.dll",
+            output_name: "QnnHtp.dll",
+            size: 4_564_672,
+            sha256: "ba47c8b3830991099f4977a9bc0acb45df82a218306b9240ea5d4060f7d9262d",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/QnnHtpPrepare.dll",
+            output_name: "QnnHtpPrepare.dll",
+            size: 176_059_072,
+            sha256: "54e4d0a48538c1701e458a4320fa4423634ad8fdd695f522d4f52f29061283bc",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/QnnSystem.dll",
+            output_name: "QnnSystem.dll",
+            size: 4_522_176,
+            sha256: "6b5fab5dd874e6ec16978894161c4d40a32bdc9b876f6743d6ac09b098474976",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/QnnHtpV73Stub.dll",
+            output_name: "QnnHtpV73Stub.dll",
+            size: 1_021_120,
+            sha256: "778828b7331a4eb7b120dbdff263a5bf03fc7691d9b6e9afd7efbfa3935cdb98",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/libQnnHtpV73Skel.so",
+            output_name: "libQnnHtpV73Skel.so",
+            size: 10_249_464,
+            sha256: "b1f0c26b1722a220742802f57647ed70ce89f574f115e5789baa27a81b9def7a",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/libqnnhtpv73.cat",
+            output_name: "libqnnhtpv73.cat",
+            size: 12_216,
+            sha256: "c42e151d507d4dfb383638638a5a94623742bda3db973e06f6c3039f5b12a166",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/QnnHtpV81Stub.dll",
+            output_name: "QnnHtpV81Stub.dll",
+            size: 1_021_120,
+            sha256: "ab9994db8317cac4d0063d655b0220366fcb156e8facc7fc21a0a0b5da86812c",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/libQnnHtpV81Skel.so",
+            output_name: "libQnnHtpV81Skel.so",
+            size: 11_271_968,
+            sha256: "a3e62af7044227804bc229437107cb54425e05f43d57cc26a876dd94d54a0cfc",
+        },
+        Artifact {
+            archive_path: "runtimes/win-arm64/native/libqnnhtpv81.cat",
+            output_name: "libqnnhtpv81.cat",
+            size: 12_216,
+            sha256: "8a676539af68eaf902f371829c5c5704c7d6de1fd3be7485a4bc32a41d0b605c",
+        },
+        Artifact {
+            archive_path: "LICENSE",
+            output_name: "onnxruntime-LICENSE.txt",
+            size: 1_094,
+            sha256: "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+        },
+        Artifact {
+            archive_path: "ThirdPartyNotices.txt",
+            output_name: "onnxruntime-ThirdPartyNotices.txt",
+            size: 331_175,
+            sha256: "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866",
+        },
+        Artifact {
+            archive_path: "Qualcomm_LICENSE.pdf",
+            output_name: "Qualcomm-QNN-LICENSE.pdf",
+            size: 147_577,
+            sha256: "ec1dccfdcba5c6e64126e84199b8362bf4999107bfa567ebe831dbb4c461692b",
+        },
+    ],
+}];
+
+/// The runtime for this target and feature set. Each target has its own CPU runtime and
+/// at most one accelerator runtime: OpenVINO for x64, QNN for ARM64.
+fn selected_runtime() -> Result<&'static [Archive], String> {
+    let target = env::var("TARGET").expect("TARGET environment variable not set");
+    let openvino = env::var_os("CARGO_FEATURE_OPENVINO").is_some();
+    let qnn = env::var_os("CARGO_FEATURE_QNN").is_some();
+    match target.as_str() {
+        WINDOWS_X64_TARGET if qnn => Err(format!(
+            "the `qnn` feature needs {WINDOWS_ARM64_TARGET} (Snapdragon); got {target}"
+        )),
+        WINDOWS_X64_TARGET if openvino => Ok(OPENVINO_RUNTIME),
+        WINDOWS_X64_TARGET => Ok(CPU_RUNTIME),
+        WINDOWS_ARM64_TARGET if openvino => Err(format!(
+            "the `openvino` feature needs {WINDOWS_X64_TARGET} (Intel); got {target}"
+        )),
+        WINDOWS_ARM64_TARGET if qnn => Ok(QNN_RUNTIME),
+        WINDOWS_ARM64_TARGET => Ok(CPU_RUNTIME_ARM64),
+        _ => Err(format!(
+            "ONNX Runtime is bundled only for {WINDOWS_X64_TARGET} and {WINDOWS_ARM64_TARGET}; got {target}"
+        )),
     }
 }
 
-fn artifacts() -> impl Iterator<Item = &'static Artifact> {
-    selected_runtime()
-        .iter()
-        .flat_map(|archive| archive.artifacts.iter())
+fn artifacts(runtime: &'static [Archive]) -> impl Iterator<Item = &'static Artifact> {
+    runtime.iter().flat_map(|archive| archive.artifacts.iter())
 }
 
 pub fn ensure_onnxruntime_runtime() {
@@ -181,9 +327,7 @@ pub fn ensure_onnxruntime_runtime() {
     println!("cargo:rerun-if-changed=binaries/onnxruntime");
 
     let target = env::var("TARGET").expect("TARGET environment variable not set");
-    if target != WINDOWS_X64_TARGET {
-        panic!("ONNX Runtime is bundled only for {WINDOWS_X64_TARGET}; got {target}");
-    }
+    let runtime = selected_runtime().unwrap_or_else(|error| panic!("{error}"));
 
     let manifest_dir =
         env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR environment variable not set");
@@ -191,7 +335,7 @@ pub fn ensure_onnxruntime_runtime() {
         .join("binaries")
         .join("onnxruntime");
 
-    match verify_staged_runtime(&destination) {
+    match verify_staged_runtime(runtime, &destination) {
         Ok(()) => {
             println!(
                 "cargo:warning=Using verified bundled ONNX Runtime from {}",
@@ -261,7 +405,7 @@ pub fn ensure_onnxruntime_runtime() {
     let _ = fs::remove_file(&temporary_archive);
     let _ = fs::remove_dir_all(&temporary_destination);
 
-    let result = selected_runtime()
+    let result = runtime
         .iter()
         .try_for_each(|archive| stage_archive(archive, &temporary_archive, &temporary_destination));
     let _ = fs::remove_file(&temporary_archive);
@@ -279,7 +423,7 @@ pub fn ensure_onnxruntime_runtime() {
         );
     });
 
-    verify_staged_runtime(&destination).unwrap_or_else(|error| {
+    verify_staged_runtime(runtime, &destination).unwrap_or_else(|error| {
         panic!("Bundled ONNX Runtime verification failed after staging: {error}")
     });
     println!(
@@ -383,7 +527,7 @@ fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
     false
 }
 
-fn verify_staged_runtime(destination: &Path) -> Result<(), String> {
+fn verify_staged_runtime(runtime: &'static [Archive], destination: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(destination)
         .map_err(|error| format!("failed to inspect runtime stage: {error}"))?;
     if is_link_or_reparse_point(&metadata) {
@@ -418,7 +562,7 @@ fn verify_staged_runtime(destination: &Path) -> Result<(), String> {
         }
 
         let name = entry.file_name();
-        if !artifacts().any(|artifact| name.as_os_str() == artifact.output_name)
+        if !artifacts(runtime).any(|artifact| name.as_os_str() == artifact.output_name)
         {
             return Err(format!(
                 "runtime stage contains undeclared entry {}",
@@ -427,7 +571,7 @@ fn verify_staged_runtime(destination: &Path) -> Result<(), String> {
         }
     }
 
-    for artifact in artifacts() {
+    for artifact in artifacts(runtime) {
         verify_file(
             &destination.join(artifact.output_name),
             artifact.output_name,
