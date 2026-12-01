@@ -11,9 +11,11 @@ import {
   ParakeetDownloadProgressEvent,
   ParakeetEncoderDevice,
   ParakeetModelInfo,
+  ParakeetAcceleratorVendor,
   formatFileSize,
   getModelDisplayInfo,
-  getModelDisplayName
+  getModelDisplayName,
+  setAcceleratorVendor
 } from '../lib/parakeet';
 
 interface ParakeetModelManagerProps {
@@ -65,6 +67,12 @@ export function ParakeetModelManager({
       try {
         setLoading(true);
         await ParakeetAPI.init();
+        try {
+          // Model wording depends on the NPU this build drives (Intel or Snapdragon)
+          setAcceleratorVendor((await ParakeetAPI.getDeviceStatus()).accelerator_vendor);
+        } catch (err) {
+          console.error('Failed to get Parakeet device status:', err);
+        }
         const modelList = await ParakeetAPI.getAvailableModels();
         setModels(modelList.map(model => ({
           ...model,
@@ -467,19 +475,36 @@ export function ParakeetModelManager({
   );
 }
 
-const DEVICE_OPTIONS: { value: ParakeetDevicePreference; label: string; hint: string }[] = [
-  { value: 'auto', label: 'Auto', hint: 'Intel NPU when available, otherwise CPU' },
-  { value: 'npu', label: 'NPU', hint: 'Prefer the Intel NPU (falls back to GPU, then CPU)' },
-  { value: 'cpu', label: 'CPU', hint: 'Always run on the CPU' }
-];
+type DeviceOption = { value: ParakeetDevicePreference; label: string; hint: string };
 
-const DEVICE_NAMES: Record<ParakeetEncoderDevice, string> = {
-  npu: 'Intel NPU',
-  gpu: 'Intel GPU',
-  cpu: 'CPU'
+// Wording per accelerator vendor; Intel builds keep their original strings.
+const DEVICE_TEXT: Record<
+  ParakeetAcceleratorVendor,
+  { options: DeviceOption[]; names: Record<ParakeetEncoderDevice, string>; npuModel: string; unavailable: string }
+> = {
+  intel: {
+    options: [
+      { value: 'auto', label: 'Auto', hint: 'Intel NPU when available, otherwise CPU' },
+      { value: 'npu', label: 'NPU', hint: 'Prefer the Intel NPU (falls back to GPU, then CPU)' },
+      { value: 'cpu', label: 'CPU', hint: 'Always run on the CPU' }
+    ],
+    names: { npu: 'Intel NPU', gpu: 'Intel GPU', cpu: 'CPU' },
+    npuModel: 'Intel NPU',
+    unavailable: 'NPU/GPU unavailable'
+  },
+  snapdragon: {
+    options: [
+      { value: 'auto', label: 'Auto', hint: 'Snapdragon NPU when available, otherwise CPU' },
+      { value: 'npu', label: 'NPU', hint: 'Prefer the Snapdragon NPU (falls back to CPU)' },
+      { value: 'cpu', label: 'CPU', hint: 'Always run on the CPU' }
+    ],
+    names: { npu: 'Snapdragon NPU', gpu: 'GPU', cpu: 'CPU' },
+    npuModel: 'Snapdragon NPU',
+    unavailable: 'NPU unavailable'
+  }
 };
 
-// Parakeet device setting; only shown in builds that can use the Intel NPU/GPU
+// Parakeet device setting; only shown in builds that can use an NPU (Intel or Snapdragon)
 function ParakeetDeviceSelector() {
   const [status, setStatus] = useState<ParakeetDeviceStatus | null>(null);
   const [applying, setApplying] = useState(false);
@@ -501,6 +526,10 @@ function ParakeetDeviceSelector() {
   }, [refresh]);
 
   if (!status?.accelerator_supported) return null;
+
+  const text = DEVICE_TEXT[status.accelerator_vendor ?? 'intel'];
+  const DEVICE_OPTIONS = text.options;
+  const DEVICE_NAMES = text.names;
 
   const choose = async (preference: ParakeetDevicePreference) => {
     if (preference === status.preference || applying) return;
@@ -561,12 +590,12 @@ function ParakeetDeviceSelector() {
       </p>
       {wantsAccelerator && status.active_device === 'cpu' && !status.fallback_reason && !applying && (
         <p className="text-xs mt-1 text-gray-500">
-          Select the Intel NPU model above to run transcription on the NPU.
+          Select the {text.npuModel} model above to run transcription on the NPU.
         </p>
       )}
       {fellBack && !applying && (
         <p className="text-xs mt-1 text-orange-700" title={status.fallback_reason ?? undefined}>
-          NPU/GPU unavailable, using CPU. {status.fallback_reason}
+          {text.unavailable}, using CPU. {status.fallback_reason}
         </p>
       )}
     </div>

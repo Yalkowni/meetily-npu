@@ -309,6 +309,8 @@ impl From<std::io::Error> for ParakeetEngineError {
 pub struct DeviceStatus {
     /// Whether this build can use the NPU/GPU at all (Windows `openvino` or ARM64 `qnn` builds).
     pub accelerator_supported: bool,
+    /// Which NPU this build drives ("intel" / "snapdragon"), for UI wording; `None` without one.
+    pub accelerator_vendor: Option<&'static str>,
     pub preference: DevicePreference,
     /// `None` when no model is loaded.
     pub active_device: Option<EncoderDevice>,
@@ -598,6 +600,13 @@ impl ParakeetEngine {
         let model = self.current_model.read().await;
         DeviceStatus {
             accelerator_supported: cfg!(parakeet_accel),
+            accelerator_vendor: if cfg!(parakeet_qnn) {
+                Some("snapdragon")
+            } else if cfg!(parakeet_openvino) {
+                Some("intel")
+            } else {
+                None
+            },
             preference: *self.device_preference.read().await,
             active_device: model.as_ref().map(|model| model.encoder_device()),
             fallback_reason: model

@@ -17,7 +17,8 @@
 //! Exactly one backend is compiled in (`backend` below); it supplies the execution
 //! provider, the devices to try, the cache directory and the runtime tag:
 //! - `openvino` (x64 Windows, `openvino` feature): Intel NPU, then Intel GPU.
-//! - `qnn` (ARM64 Windows, `qnn` feature): Qualcomm Hexagon NPU (HTP backend).
+//! - `qnn` (ARM64 Windows, `qnn` feature): Qualcomm Hexagon NPU (HTP backend), Snapdragon X
+//!   and X2 only (older chips are skipped by `hardware_check`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,12 @@ pub enum AccelDevice {
 /// Accelerators to try, best first.
 pub fn devices() -> &'static [AccelDevice] {
     backend::DEVICES
+}
+
+/// `Err(reason)` when this machine must not try the accelerator at all (Snapdragon builds
+/// on pre-2024 chips); the caller goes straight to the CPU encoder.
+pub fn hardware_check() -> Result<(), String> {
+    backend::hardware_check()
 }
 
 /// Subdirectory of the model directory holding compiled encoders, so deleting the model

@@ -173,6 +173,7 @@ impl ParakeetModel {
         if preference != DevicePreference::Cpu {
             crate::ensure_onnx_runtime_available()
                 .map_err(|error| ParakeetError::RuntimeUnavailable(error.to_string()))?;
+            let hardware = accel::hardware_check();
             match accel::find_encoder(model_dir) {
                 None if preference == DevicePreference::Auto => {}
                 None => {
@@ -182,7 +183,14 @@ impl ParakeetModel {
                     #[cfg(parakeet_qnn)]
                     let reason = "this model has no FP16/FP32 encoder for the NPU; \
                                   download the NPU model";
-                    let reason = reason.to_string();
+                    // On a chip that must not try the NPU, say so rather than blame the model.
+                    let reason = hardware.err().unwrap_or_else(|| reason.to_string());
+                    log::warn!("Parakeet encoder falling back to CPU: {}", reason);
+                    let session = Self::init_cpu_encoder(model_dir, quantized)?;
+                    return Ok((session, EncoderDevice::Cpu, Some(reason)));
+                }
+                Some(_) if hardware.is_err() => {
+                    let reason = hardware.err().unwrap_or_default();
                     log::warn!("Parakeet encoder falling back to CPU: {}", reason);
                     let session = Self::init_cpu_encoder(model_dir, quantized)?;
                     return Ok((session, EncoderDevice::Cpu, Some(reason)));

@@ -116,3 +116,170 @@ pub fn session_builder(
     }
     Ok(builder.with_execution_providers([provider.build().error_on_failure()])?)
 }
+
+/// Snapdragon generations whose Hexagon NPU this backend targets. Both HTP architectures
+/// have their stub/skel in the bundled runtime (V73 for X, V81 for X2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocGeneration {
+    /// Snapdragon X Elite / X Plus / X (2024; X1E/X1P/X1 parts, Hexagon v73).
+    X,
+    /// Snapdragon X2 Elite / X2 Elite Extreme / X2 Plus (X2E/X2P parts, Hexagon v81).
+    X2,
+}
+
+/// Classify a Windows processor name (registry `ProcessorNameString`) by its Snapdragon part
+/// number. Only the X and X2 generations qualify; older Windows-on-ARM chips (8cx Gen 1-3,
+/// 7c, 8c, Microsoft SQ1-SQ3) carry older Hexagon DSPs that the bundled HTP libraries do
+/// not target, and anything unrecognized is treated the same way.
+///
+/// Known formats: "Snapdragon(R) X Elite - X1E78100 - Qualcomm(R) Oryon(TM) CPU",
+/// "Snapdragon(R) X 12-core X1E80100 @ 3.40 GHz" (Surface), "Snapdragon(R) X Plus -
+/// X1P64100 - ...", "Snapdragon(R) X2 Elite Extreme - X2E96100 - ...". Part numbers are
+/// matched with or without dashes (X1E-78-100).
+pub fn classify_processor(name: &str) -> Option<SocGeneration> {
+    let upper = name.to_uppercase();
+    let compact: String = upper.chars().filter(|c| *c != '-').collect();
+    let tokens = compact.split(|c: char| !c.is_ascii_alphanumeric()).filter(|t| !t.is_empty());
+
+    // Older Windows-on-ARM chips never qualify, whatever else the string contains.
+    let older = ["8CX", "SQ1", "SQ2", "SQ3", "7C", "8C"];
+    if compact
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| older.contains(&token))
+    {
+        return None;
+    }
+
+    for token in tokens {
+        let rest_is_part = |prefix: &str| {
+            token
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.len() >= 3 && rest.starts_with(|c: char| c.is_ascii_digit()))
+        };
+        if rest_is_part("X2E") || rest_is_part("X2P") {
+            return Some(SocGeneration::X2);
+        }
+        // X1E78100, X1P64100, and the plain Snapdragon X part X1-26-100 -> X126100.
+        if rest_is_part("X1E") || rest_is_part("X1P") || (token.len() >= 6 && rest_is_part("X1")) {
+            return Some(SocGeneration::X);
+        }
+    }
+
+    // No part number: fall back to the marketing name.
+    if upper.contains("SNAPDRAGON") {
+        if upper.contains("X2 ELITE") || upper.contains("X2 PLUS") {
+            return Some(SocGeneration::X2);
+        }
+        if upper.contains("X ELITE") || upper.contains("X PLUS") {
+            return Some(SocGeneration::X);
+        }
+    }
+    None
+}
+
+/// Windows processor name, e.g. "Snapdragon(R) X Elite - X1E78100 - Qualcomm(R) Oryon(TM) CPU".
+fn processor_name() -> Option<String> {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            key: isize,
+            sub_key: *const u16,
+            value: *const u16,
+            flags: u32,
+            value_type: *mut u32,
+            data: *mut core::ffi::c_void,
+            data_len: *mut u32,
+        ) -> i32;
+    }
+    // HKEY_LOCAL_MACHINE is the sign-extended 0x80000002.
+    const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
+    const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let sub_key = wide(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+    let value = wide("ProcessorNameString");
+    let mut buffer = [0_u16; 256];
+    let mut len = (buffer.len() * 2) as u32;
+    // SAFETY: valid NUL-terminated strings; `len` is the buffer size in bytes.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            sub_key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let chars = (len as usize / 2).min(buffer.len());
+    let name = String::from_utf16_lossy(&buffer[..chars]);
+    Some(name.trim_end_matches('\0').trim().to_string())
+}
+
+/// Whether this machine's NPU may be tried at all. Pre-2024 Snapdragon chips (and anything
+/// unrecognized) go straight to the CPU encoder with the reason logged; they never attempt
+/// the HTP. MEETILY_QNN_SKIP_SOC_CHECK=1 bypasses the check (e.g. for a newer chip that is
+/// not in the list yet); a failure then still falls back to CPU.
+pub fn hardware_check() -> Result<(), String> {
+    static RESULT: OnceLock<Result<(), String>> = OnceLock::new();
+    RESULT
+        .get_or_init(|| {
+            let name = processor_name();
+            let generation = name.as_deref().and_then(classify_processor);
+            log::info!(
+                "Snapdragon NPU check: processor {:?} -> {:?}",
+                name.as_deref().unwrap_or("<unknown>"),
+                generation
+            );
+            if generation.is_some() {
+                return Ok(());
+            }
+            if std::env::var_os("MEETILY_QNN_SKIP_SOC_CHECK").is_some_and(|value| value == "1") {
+                log::warn!("MEETILY_QNN_SKIP_SOC_CHECK=1: trying the NPU on an unlisted processor");
+                return Ok(());
+            }
+            Err(format!(
+                "the NPU path supports Snapdragon X and X2 processors only; this is {}",
+                name.as_deref().unwrap_or("an unidentified processor")
+            ))
+        })
+        .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_processor, SocGeneration};
+
+    #[test]
+    fn classifies_snapdragon_generations() {
+        let x = Some(SocGeneration::X);
+        let x2 = Some(SocGeneration::X2);
+        for (name, expected) in [
+            ("Snapdragon(R) X Elite - X1E78100 - Qualcomm(R) Oryon(TM) CPU", x),
+            ("Snapdragon(R) X 12-core X1E80100 @ 3.40 GHz", x),
+            ("Snapdragon(R) X 10-core X1P64100 @ 3.40 GHz", x),
+            ("Snapdragon(R) X Plus - X1P42100 - Qualcomm(R) Oryon(TM) CPU", x),
+            ("Snapdragon(R) X Elite - X1E-00-1DE", x),
+            ("Snapdragon(R) X - X1-26-100 - Qualcomm(R) Oryon(TM) CPU", x),
+            ("Snapdragon(R) X Elite", x),
+            ("Snapdragon(R) X2 Elite Extreme - X2E96100 - Qualcomm(R) Oryon(TM) CPU", x2),
+            ("Snapdragon(R) X2 Elite - X2E-88-100", x2),
+            ("Snapdragon(R) X2 Plus - X2P64100", x2),
+            ("Snapdragon(R) X2 Elite", x2),
+            ("Snapdragon (TM) 8cx Gen 3 @ 3.0 GHz", None),
+            ("Snapdragon(TM) 8cx Gen 2 @ 3.15 GHz", None),
+            ("Microsoft SQ3 @ 3.0 GHz", None),
+            ("Microsoft SQ1 @ 3.0 GHz", None),
+            ("Snapdragon(TM) 7c Gen 2 @ 2.55 GHz", None),
+            ("Snapdragon (TM) 8c @ 2.46 GHz", None),
+            ("Intel(R) Core(TM) Ultra 7 258V", None),
+            ("", None),
+        ] {
+            assert_eq!(classify_processor(name), expected, "{name}");
+        }
+    }
+}

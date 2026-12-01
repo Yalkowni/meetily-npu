@@ -26,6 +26,11 @@ pub const DEVICES: &[AccelDevice] = &[AccelDevice::Npu, AccelDevice::Gpu];
 /// DynamicQuantizeLinear ops do not compile for static NPU graphs.
 pub const ENCODER_CANDIDATES: &[&str] = &["encoder-model.fp16.onnx", "encoder-model.onnx"];
 
+/// Any machine may try: a missing Intel NPU/GPU simply fails to register and falls back.
+pub fn hardware_check() -> Result<(), String> {
+    Ok(())
+}
+
 pub fn device_name(device: AccelDevice) -> &'static str {
     match device {
         AccelDevice::Npu => "NPU",

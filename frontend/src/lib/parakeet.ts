@@ -23,12 +23,16 @@ export type ModelStatus =
 
 export type CancelDownloadOutcome = 'cancelled' | 'pending';
 
-// Where the Parakeet encoder runs (Intel NPU/GPU need a Windows build with the `openvino` feature)
+// Where the Parakeet encoder runs (Intel NPU/GPU need a Windows build with the `openvino` feature,
+// the Snapdragon NPU an ARM64 Windows build with the `qnn` feature)
 export type ParakeetDevicePreference = 'auto' | 'npu' | 'cpu';
 export type ParakeetEncoderDevice = 'cpu' | 'npu' | 'gpu';
+export type ParakeetAcceleratorVendor = 'intel' | 'snapdragon';
 
 export interface ParakeetDeviceStatus {
   accelerator_supported: boolean;
+  // null in builds without an accelerator
+  accelerator_vendor: ParakeetAcceleratorVendor | null;
   preference: ParakeetDevicePreference;
   active_device: ParakeetEncoderDevice | null;
   fallback_reason: string | null;
@@ -134,15 +138,33 @@ export function getModelIcon(accuracy: ModelAccuracy): string {
   }
 }
 
+// Snapdragon (QNN) builds offer the same NPU model; only its wording differs.
+const SNAPDRAGON_DISPLAY_OVERRIDES: Record<string, Partial<ModelDisplayInfo>> = {
+  'parakeet-tdt-0.6b-v3-npu': {
+    friendlyName: 'Snapdragon NPU',
+    tagline: 'Runs on the Snapdragon Hexagon NPU • frees up your CPU'
+  }
+};
+
+// Set from the backend's device status; Intel wording is the default.
+let acceleratorVendor: ParakeetAcceleratorVendor = 'intel';
+
+export function setAcceleratorVendor(vendor: ParakeetAcceleratorVendor | null | undefined): void {
+  acceleratorVendor = vendor ?? 'intel';
+}
+
 // Get user-friendly display name for a model
 export function getModelDisplayName(modelName: string): string {
-  const displayInfo = MODEL_DISPLAY_CONFIG[modelName];
+  const displayInfo = getModelDisplayInfo(modelName);
   return displayInfo?.friendlyName || modelName;
 }
 
 // Get model display info (icon, tagline, etc.)
 export function getModelDisplayInfo(modelName: string): ModelDisplayInfo | null {
-  return MODEL_DISPLAY_CONFIG[modelName] || null;
+  const info = MODEL_DISPLAY_CONFIG[modelName];
+  if (!info) return null;
+  const override = acceleratorVendor === 'snapdragon' ? SNAPDRAGON_DISPLAY_OVERRIDES[modelName] : undefined;
+  return override ? { ...info, ...override } : info;
 }
 
 export function getStatusColor(status: ModelStatus): string {
