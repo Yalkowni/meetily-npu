@@ -446,23 +446,19 @@ impl ParakeetModel {
             .get("outputs")
             .ok_or_else(|| ParakeetError::OutputNotFound("outputs".to_string()))?
             .try_extract_array::<f32>()?;
-        let encoded_lengths = outputs
-            .get("encoded_lengths")
-            .ok_or_else(|| ParakeetError::OutputNotFound("encoded_lengths".to_string()))?
-            .try_extract_array::<i64>()?;
-        let valid = encoded_lengths
-            .iter()
-            .next()
-            .copied()
-            .unwrap_or(0)
-            .clamp(0, encoder_output.shape()[2] as i64) as usize;
+        // Compute the valid length exactly instead of trusting the accelerator's
+        // `encoded_lengths`: NPUs run the graph in FP16, and the Snapdragon HTP rounds 374 up to
+        // 375 for a full window, which would decode one frame of padding.
+        let input_frames = length.iter().next().copied().unwrap_or(frames as i64);
+        let valid = subsampled_length(input_frames).clamp(0, encoder_output.shape()[2] as i64) as usize;
+        let encoded_lengths = ndarray::arr1(&[valid as i64]).into_dyn();
 
         let encoder_output = encoder_output
             .slice(ndarray::s![.., .., ..valid])
             .into_dyn()
             .permuted_axes(IxDyn(&[0, 2, 1]))
             .to_owned();
-        Ok((encoder_output, encoded_lengths.to_owned()))
+        Ok((encoder_output, encoded_lengths))
     }
 
     pub fn create_decoder_state(&self) -> Result<DecoderState, ParakeetError> {
@@ -841,5 +837,28 @@ mod device_benchmark {
             cpu.as_secs_f64() * 60.0 / duration
         );
         println!("TEXT {}", text.join(" "));
+    }
+}
+
+/// Encoder output frames for `frames` mel frames: Parakeet's subsampling is three stride-2
+/// convolutions (kernel 3, padding 1), each mapping L to floor((L - 1) / 2) + 1.
+#[cfg_attr(not(all(target_os = "windows", feature = "openvino")), allow(dead_code))]
+pub(crate) fn subsampled_length(frames: i64) -> i64 {
+    if frames <= 0 {
+        return 0;
+    }
+    (0..3).fold(frames, |l, _| (l - 1).div_euclid(2) + 1)
+}
+
+#[cfg(test)]
+mod subsampling_tests {
+    #[test]
+    fn matches_the_cpu_encoder() {
+        // Values reported by the CPU encoder's `encoded_lengths`.
+        assert_eq!(super::subsampled_length(2992), 374);
+        assert_eq!(super::subsampled_length(8), 1);
+        assert_eq!(super::subsampled_length(9), 2);
+        assert_eq!(super::subsampled_length(1), 1);
+        assert_eq!(super::subsampled_length(0), 0);
     }
 }
